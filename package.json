@@ -1,9 +1,9 @@
 {
   "name": "lazer-song-manager",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.1",
   "description": "Lazer Song Manager (LSM) desktop and web manager for osu!lazer beatmap libraries.",
-  "author": "Lazer Song Manager",
+  "author": "stryker",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

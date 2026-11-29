@@ -1064,42 +1064,37 @@ export default function App() {
           </span>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               if (updateCountdown !== null) return;
-              setUpdateCountdown(5);
-              let remaining = 5;
-              const timer = window.setInterval(async () => {
-                remaining -= 1;
-                if (remaining <= 0) {
-                  window.clearInterval(timer);
-                  let targetUrl = 'https://github.com/strykermason/Lazer-Song-Manager/releases/latest';
-                  try {
-                    const res = await fetch('https://api.github.com/repos/strykermason/Lazer-Song-Manager/releases/latest');
-                    if (res.ok) {
-                      const data = await res.json();
-                      const exeAsset = Array.isArray(data?.assets)
-                        ? data.assets.find((a: any) => typeof a?.browser_download_url === 'string' && a.browser_download_url.endsWith('.exe'))
-                        : null;
-                      if (exeAsset?.browser_download_url) {
-                        targetUrl = exeAsset.browser_download_url;
-                      }
+              try {
+                const lsm = window.lsmDesktop as any;
+                if (lsm?.checkForUpdate) {
+                  setFeedbackMessage('Checking for updates...');
+                  const info = await lsm.checkForUpdate();
+                  if (!info.updateAvailable) {
+                    setFeedbackMessage(`You are already on the latest version (v${info.currentVersion}).`);
+                    return;
+                  }
+                  setUpdateCountdown(5);
+                  let remaining = 5;
+                  const timer = window.setInterval(async () => {
+                    remaining -= 1;
+                    if (remaining <= 0) {
+                      window.clearInterval(timer);
+                      await lsm.installUpdate(info.downloadUrl, info.fileName);
+                    } else {
+                      setUpdateCountdown(remaining);
                     }
-                  } catch {
-                    // Fallback to releases/latest page
-                  }
-                  if (window.lsmDesktop?.openExternal) {
-                    await window.lsmDesktop.openExternal(targetUrl);
-                  } else {
-                    window.open(targetUrl, '_blank');
-                  }
-                  window.close();
+                  }, 1000);
                 } else {
-                  setUpdateCountdown(remaining);
+                  window.open('https://github.com/strykermason/Lazer-Song-Manager/releases/latest', '_blank');
                 }
-              }, 1000);
+              } catch (err: any) {
+                setFeedbackMessage(`Update check failed: ${err?.message || 'Could not reach GitHub.'}`);
+              }
             }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#1B1527] hover:bg-[#271E38] border border-[#FF66AA]/35 text-[#FF8EC0] transition-colors shrink-0"
-            title="Update from GitHub Releases"
+            title="Check for updates on GitHub"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             Update

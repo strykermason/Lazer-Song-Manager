@@ -392,6 +392,48 @@ ipcMain.handle('lsm:open-external', async (_event, targetUrl) => {
   return false;
 });
 
+ipcMain.handle('lsm:check-update', async () => {
+  const currentVersion = app.getVersion();
+  const res = await fetch('https://api.github.com/repos/strykermason/Lazer-Song-Manager/releases/latest', {
+    headers: { 'User-Agent': 'LazerSongManager' },
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub API returned ${res.status}`);
+  }
+  const data = await res.json();
+  const latestVersion = String(data?.tag_name || '').replace(/^v/i, '').trim();
+  const assets = Array.isArray(data?.assets) ? data.assets : [];
+  const setupAsset =
+    assets.find((a) => typeof a?.name === 'string' && /setup.*\.exe$/i.test(a.name)) ||
+    assets.find((a) => typeof a?.name === 'string' && /\.exe$/i.test(a.name));
+
+  const updateAvailable = Boolean(latestVersion && latestVersion !== currentVersion && setupAsset?.browser_download_url);
+  return {
+    updateAvailable,
+    currentVersion,
+    latestVersion: latestVersion || currentVersion,
+    downloadUrl: setupAsset?.browser_download_url || '',
+    fileName: setupAsset?.name || 'LazerSongManager-Setup.exe',
+  };
+});
+
+ipcMain.handle('lsm:install-update', async (_event, downloadUrl, fileName) => {
+  const { spawn } = require('child_process');
+  const safeName = path.basename(String(fileName || 'LazerSongManager-Setup.exe'));
+  const destPath = path.join(os.tmpdir(), safeName);
+  const res = await fetch(downloadUrl, { headers: { 'User-Agent': 'LazerSongManager' } });
+  if (!res.ok) throw new Error(`Download failed: ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  fs.writeFileSync(destPath, buf);
+
+  const isSetup = /setup/i.test(safeName);
+  const args = isSetup ? ['/S'] : [];
+  const child = spawn(destPath, args, { detached: true, stdio: 'ignore' });
+  child.unref();
+  app.quit();
+  return true;
+});
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
