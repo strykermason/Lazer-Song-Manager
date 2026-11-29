@@ -1,0 +1,6 @@
+{
+  "name": "osu!lazer Song Manager",
+  "description": "Dark-mode osu!lazer beatmap library manager with genre filtering, mass deletion, client.realm inspection, and cleaned library export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
