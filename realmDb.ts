@@ -1,0 +1,181 @@
+import fs from 'fs';
+import Realm from 'realm';
+
+export interface RealmDifficultyInfo {
+  name: string;
+  creator?: string;
+  starRating?: number;
+  bpm?: number;
+  lengthMs?: number;
+}
+
+export interface RealmBeatmapSetInfo {
+  id: string;
+  realmId?: string;
+  onlineId: number;
+  title: string;
+  artist: string;
+  creator?: string;
+  starRating: number;
+  tags: string;
+  difficulties: number;
+  difficultyList: RealmDifficultyInfo[];
+  genre: string;
+  deletePending?: boolean;
+}
+
+function classifyGenreServer(tags: string): string {
+  const t = (tags || '').toLowerCase();
+  if (/anime|anisong|opening|ending|vocaloid|touhou|j-pop|jpop|utaite|hatsune|miku|naruto|ghoul|kimetsu|chainsaw|oshi no ko|monogatari|love live/.test(t)) return 'Anime';
+  if (/electronic|edm|dubstep|drumstep|dnb|drum and bass|hardcore|speedcore|artcore|trance|techno|house|electro|future bass|synth|camellia|hardstyle|chiptune|bms/.test(t)) return 'Electronic';
+  if (/rock|metal|guitar|punk|j-rock|jrock|alternative|indie|band|melodic death|post-hardcore|screamo/.test(t)) return 'Rock';
+  if (/pop|dance|k-pop|kpop|disco|electropop|hip hop|r&b|jazz|acoustic/.test(t)) return 'Pop';
+  if (/video game|game|soundtrack|ost|undertale|persona|devil may cry|final fantasy|sonic|zelda|pokemon|genshin|blue archive|arknights/.test(t)) return 'Video Game';
+  return 'Other';
+}
+
+export async function readRealmBeatmapSets(realmPath: string): Promise<{
+  songs: RealmBeatmapSetInfo[];
+  detectedTables: string[];
+  fileSizeBytes: number;
+} | null> {
+  if (!fs.existsSync(realmPath)) return null;
+  const stat = fs.statSync(realmPath);
+
+  let realm: Realm | null = null;
+  try {
+    realm = await Realm.open({
+      path: realmPath,
+      readOnly: true,
+    });
+
+    const detectedTables = realm.schema.map((s) => s.name);
+    const beatmapSets = realm.objects<any>('BeatmapSet');
+    const songs: RealmBeatmapSetInfo[] = [];
+
+    for (const setObj of beatmapSets) {
+      if (setObj.DeletePending) continue;
+
+      const beatmaps = Array.from(setObj.Beatmaps || []) as any[];
+      if (beatmaps.length === 0) continue;
+
+      const firstMeta = beatmaps[0]?.Metadata;
+      const title = firstMeta?.Title || firstMeta?.TitleUnicode || 'Unknown Title';
+      const artist = firstMeta?.Artist || firstMeta?.ArtistUnicode || 'Unknown Artist';
+      const tags = firstMeta?.Tags || '';
+      const creator = firstMeta?.Author?.Username || undefined;
+
+      let maxStar = 0;
+      const difficultyList: RealmDifficultyInfo[] = beatmaps.map((bm: any) => {
+        const star = typeof bm.StarRating === 'number' && bm.StarRating > 0 ? Number(bm.StarRating.toFixed(2)) : undefined;
+        if (star && star > maxStar) maxStar = star;
+        return {
+          name: bm.DifficultyName || 'Normal',
+          creator: bm.Metadata?.Author?.Username || creator,
+          starRating: star,
+          bpm: typeof bm.BPM === 'number' ? Math.round(bm.BPM) : undefined,
+          lengthMs: typeof bm.Length === 'number' ? Math.round(bm.Length) : undefined,
+        };
+      });
+
+      const realmId = setObj.ID ? String(setObj.ID) : undefined;
+      songs.push({
+        id: realmId || `realm-${songs.length + 1}`,
+        realmId,
+        onlineId: typeof setObj.OnlineID === 'number' ? setObj.OnlineID : -1,
+        title,
+        artist,
+        creator,
+        starRating: maxStar > 0 ? maxStar : 0,
+        tags,
+        difficulties: difficultyList.length,
+        difficultyList,
+        genre: classifyGenreServer(tags),
+        deletePending: Boolean(setObj.DeletePending),
+      });
+    }
+
+    return {
+      songs,
+      detectedTables,
+      fileSizeBytes: stat.size,
+    };
+  } catch (err) {
+    console.warn('[realmDb] Failed to open realm with native realm package, falling back:', err);
+    return null;
+  } finally {
+    if (realm && !realm.isClosed) {
+      realm.close();
+    }
+  }
+}
+
+export async function markBeatmapSetsDeletedInRealm(
+  realmPath: string,
+  realmIds: string[]
+): Promise<{ updated: number; error?: string }> {
+  if (!fs.existsSync(realmPath)) {
+    return { updated: 0, error: 'client.realm not found' };
+  }
+  let realm: Realm | null = null;
+  try {
+    realm = await Realm.open({ path: realmPath });
+    const idSet = new Set(realmIds);
+    let updated = 0;
+    realm.write(() => {
+      const sets = realm!.objects<any>('BeatmapSet');
+      for (const s of sets) {
+        if (s.ID && idSet.has(String(s.ID))) {
+          s.DeletePending = true;
+          updated += 1;
+        }
+      }
+    });
+    return { updated };
+  } catch (err: any) {
+    return { updated: 0, error: err?.message || 'Failed to write to client.realm' };
+  } finally {
+    if (realm && !realm.isClosed) {
+      realm.close();
+    }
+  }
+}
+
+export async function updateBeatmapSetMetadataInRealm(
+  realmPath: string,
+  realmId: string,
+  updates: { title?: string; artist?: string; tags?: string }
+): Promise<{ updated: boolean; error?: string }> {
+  if (!fs.existsSync(realmPath)) {
+    return { updated: false, error: 'client.realm not found' };
+  }
+  let realm: Realm | null = null;
+  try {
+    realm = await Realm.open({ path: realmPath });
+    let updated = false;
+    realm.write(() => {
+      const sets = realm!.objects<any>('BeatmapSet');
+      for (const s of sets) {
+        if (s.ID && String(s.ID) === realmId) {
+          const beatmaps = Array.from(s.Beatmaps || []) as any[];
+          for (const bm of beatmaps) {
+            if (bm.Metadata) {
+              if (typeof updates.title === 'string') bm.Metadata.Title = updates.title;
+              if (typeof updates.artist === 'string') bm.Metadata.Artist = updates.artist;
+              if (typeof updates.tags === 'string') bm.Metadata.Tags = updates.tags;
+              updated = true;
+            }
+          }
+          break;
+        }
+      }
+    });
+    return { updated };
+  } catch (err: any) {
+    return { updated: false, error: err?.message || 'Failed to update metadata in client.realm' };
+  } finally {
+    if (realm && !realm.isClosed) {
+      realm.close();
+    }
+  }
+}

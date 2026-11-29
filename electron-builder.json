@@ -1,0 +1,51 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.lazer.songmanager",
+  "productName": "Lazer Song Manager",
+  "directories": {
+    "buildResources": "resources",
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-electron/**/*",
+    "electron/**/*",
+    "resources/**/*",
+    "package.json"
+  ],
+  "asar": true,
+  "npmRebuild": false,
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "resources/icon.png",
+    "artifactName": "LazerSongManager-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "artifactName": "LazerSongManager-${version}-${arch}-Setup.${ext}"
+  },
+  "portable": {
+    "artifactName": "LazerSongManager-${version}-${arch}-Portable.${ext}"
+  },
+  "mac": {
+    "target": ["dmg"],
+    "icon": "resources/icon.png",
+    "category": "public.app-category.utilities"
+  },
+  "linux": {
+    "target": ["AppImage"],
+    "icon": "resources/icon.png",
+    "category": "AudioVideo"
+  }
+}

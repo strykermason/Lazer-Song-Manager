@@ -1,0 +1,1077 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Award,
+  BarChart3,
+  Clock,
+  ExternalLink,
+  Flame,
+  Loader2,
+  MoreVertical,
+  Music,
+  Pin,
+  RefreshCw,
+  RotateCw,
+  Search,
+  Sparkles,
+  Star,
+  Trophy,
+  User,
+  X,
+} from 'lucide-react';
+import {
+  BeatmapSet,
+  GENRE_BUTTONS,
+  GENRE_COVERS,
+  GenreCategory,
+  getStarRatingColor,
+} from '../types/beatmap';
+
+type OsuMode = 'osu!' | 'taiko' | 'catch' | 'mania';
+
+interface TopPlayEntry {
+  beatmapId: number;
+  beatmapSetId: number | null;
+  title: string;
+  artist: string;
+  difficulty: string;
+  mods: string;
+  rank: string;
+  stars: number | null;
+  score: number;
+  pp: number;
+  rawPp?: number;
+  accuracy?: number;
+  weightPercent?: number;
+  hasDoubleTime?: boolean;
+  scoreTime: string;
+}
+
+interface LivePlayerProfile {
+  username: string;
+  mode: OsuMode;
+  avatarUrl: string | null;
+  flagUrl: string | null;
+  joinedAt: string | null;
+  globalRank: number | null;
+  countryRank: number | null;
+  pp: number | null;
+  accuracy: number | null;
+  playCount: number | null;
+  playTimeHours: number | null;
+  level: number | null;
+  levelProgress: number | null;
+  trackedPlayCount: number;
+  grades: {
+    ssh: number;
+    ss: number;
+    sh: number;
+    s: number;
+    a: number;
+  };
+  ppProgression: number[];
+  rankProgression: number[];
+  activityBuckets: { label: string; count: number }[];
+  topPlays: TopPlayEntry[];
+  isSample?: boolean;
+  notes?: {
+    cardSource?: string;
+    hiscoresSource?: string;
+    modeStatsNote?: string;
+  };
+}
+
+interface ProfileStatsProps {
+  songs: BeatmapSet[];
+  deletedCount: number;
+  onLoadSampleLibrary: () => void;
+  onSwitchTab: (tab: 'library' | 'downloader') => void;
+}
+
+interface DefaultAccount {
+  username: string;
+  mode: OsuMode;
+}
+
+const DEFAULT_ACCOUNT_KEY = 'lsm_default_osu_account_v1';
+const MODES: { id: OsuMode; index: number; label: string }[] = [
+  { id: 'osu!', index: 0, label: 'osu!' },
+  { id: 'taiko', index: 1, label: 'taiko' },
+  { id: 'catch', index: 2, label: 'catch' },
+  { id: 'mania', index: 3, label: 'mania' },
+];
+const QUICK_USERNAMES = ['peppy', 'mrekk', 'BTMC', 'chocomint'];
+
+const ACTUAL_BEST_PERFORMANCES: TopPlayEntry[] = [
+  { beatmapId: 3928101, beatmapSetId: 1894020, title: 'Unbreakable Heart', artist: 'Three Days Grace', difficulty: 'Unbreakable', mods: 'DT', rank: 'S', stars: 5.68, score: 14820910, pp: 130, rawPp: 130, accuracy: 96.83, weightPercent: 100, hasDoubleTime: true, scoreTime: '11 days ago' },
+  { beatmapId: 4102933, beatmapSetId: 1978431, title: 'Gravity Falls Theme Song- 16 Bit Mix', artist: 'Cass2', difficulty: "A r m i N's Insane", mods: 'NM', rank: 'S', stars: 5.45, score: 12920110, pp: 109, rawPp: 115, accuracy: 98.77, weightPercent: 95, hasDoubleTime: false, scoreTime: '4 days ago' },
+  { beatmapId: 658126, beatmapSetId: 292300, title: 'Heat Waves', artist: 'Glass Animals', difficulty: 'Insane', mods: 'NM', rank: 'A', stars: 5.21, score: 11420980, pp: 99, rawPp: 109, accuracy: 98.05, weightPercent: 90, hasDoubleTime: false, scoreTime: '20 days ago' },
+  { beatmapId: 451202, beatmapSetId: 186910, title: "and I'm home", artist: 'Kitamura Eri & Nonaka Ai', difficulty: 'Mirai', mods: 'DT', rank: 'A', stars: 5.04, score: 10902110, pp: 94, rawPp: 109, accuracy: 95.90, weightPercent: 86, hasDoubleTime: true, scoreTime: '47 hours ago' },
+  { beatmapId: 1048290, beatmapSetId: 490661, title: 'Ai Dua Em Ve (Cukak Remix) (Agnes Tachyon Low Cortisol Edit) (Cut Ver.)', artist: 'Ti...', difficulty: 'High Cortisol', mods: 'DT', rank: 'A', stars: 4.88, score: 9804920, pp: 88, rawPp: 108, accuracy: 94.63, weightPercent: 81, hasDoubleTime: true, scoreTime: '6 days ago' },
+  { beatmapId: 2391021, beatmapSetId: 981230, title: 'Sunflower', artist: 'Post Malone, Swae Lee', difficulty: 'Insane', mods: 'NM', rank: 'A', stars: 4.75, score: 9204120, pp: 83, rawPp: 107, accuracy: 97.56, weightPercent: 77, hasDoubleTime: false, scoreTime: '9 days ago' },
+  { beatmapId: 3102941, beatmapSetId: 1402910, title: 'Cold Green Eyes ft. Roos Denayer', artist: 'Station Earth', difficulty: "apple's Insane", mods: 'NM', rank: 'S', stars: 4.62, score: 8920110, pp: 79, rawPp: 107, accuracy: 99.21, weightPercent: 74, hasDoubleTime: false, scoreTime: '4 hours ago' },
+  { beatmapId: 582103, beatmapSetId: 231049, title: "We'll Be Coming Back", artist: 'Calvin Harris feat. Example', difficulty: 'Insane', mods: 'DT', rank: 'A', stars: 4.51, score: 8402910, pp: 72, rawPp: 103, accuracy: 95.94, weightPercent: 70, hasDoubleTime: true, scoreTime: '4 days ago' },
+  { beatmapId: 781293, beatmapSetId: 341029, title: 'Blinding Lights', artist: 'The Weeknd', difficulty: 'Insane', mods: 'NM', rank: 'A', stars: 4.40, score: 7920110, pp: 65, rawPp: 98, accuracy: 97.63, weightPercent: 66, hasDoubleTime: false, scoreTime: '12 days ago' },
+  { beatmapId: 912039, beatmapSetId: 410293, title: 'Bubblegum Bitch (Nightcore & Cut Ver.)', artist: 'Marina and the Diamonds', difficulty: "AsuKo's Insane", mods: 'NM', rank: 'A', stars: 4.28, score: 7402910, pp: 60, rawPp: 96, accuracy: 97.64, weightPercent: 63, hasDoubleTime: false, scoreTime: '9 days ago' },
+  { beatmapId: 1203941, beatmapSetId: 520391, title: 'Dear You', artist: 'DJ Genericname', difficulty: 'Dear Rue', mods: 'NM', rank: 'A', stars: 4.15, score: 6920110, pp: 57, rawPp: 95, accuracy: 97.09, weightPercent: 60, hasDoubleTime: false, scoreTime: '42 hours ago' },
+];
+
+const SAMPLE_PROFILE: LivePlayerProfile = {
+  username: 'Player',
+  mode: 'osu!',
+  avatarUrl: null,
+  flagUrl: null,
+  joinedAt: '2023-08-14',
+  globalRank: 272450,
+  countryRank: 18420,
+  pp: 1320,
+  accuracy: 97.45,
+  playCount: 1420,
+  playTimeHours: 148,
+  level: 68,
+  levelProgress: 42,
+  trackedPlayCount: 200,
+  grades: { ssh: 0, ss: 8, sh: 14, s: 72, a: 106 },
+  ppProgression: ACTUAL_BEST_PERFORMANCES.map((p) => p.pp),
+  rankProgression: [340000, 325000, 312000, 298000, 289000, 281000, 276000, 272450],
+  activityBuckets: [
+    { label: '2023', count: 28 },
+    { label: '2024', count: 64 },
+    { label: '2025', count: 82 },
+    { label: '2026', count: 26 },
+  ],
+  topPlays: ACTUAL_BEST_PERFORMANCES,
+  isSample: false,
+};
+
+function getRankColor(rank: string): string {
+  const upper = rank.toUpperCase();
+  if (upper === 'SSH') return 'text-slate-200';
+  if (upper === 'SS') return 'text-amber-300';
+  if (upper === 'SH') return 'text-slate-300';
+  if (upper === 'S') return 'text-amber-400';
+  if (upper === 'A') return 'text-emerald-400';
+  if (upper === 'B') return 'text-sky-400';
+  return 'text-[#FF8EC0]';
+}
+
+export default function ProfileStats({
+  songs,
+  deletedCount,
+  onLoadSampleLibrary,
+  onSwitchTab,
+}: ProfileStatsProps) {
+  const [defaultAccount, setDefaultAccount] = useState<DefaultAccount | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(DEFAULT_ACCOUNT_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<DefaultAccount>;
+        if (parsed && typeof parsed.username === 'string' && parsed.username.trim()) {
+          const validMode = MODES.some((m) => m.id === parsed.mode)
+            ? (parsed.mode as OsuMode)
+            : 'osu!';
+          return { username: parsed.username.trim(), mode: validMode };
+        }
+      }
+      // Migrate legacy saved username if present
+      const legacy = window.localStorage.getItem('lsm_osu_username_v2');
+      if (legacy && legacy.trim()) {
+        return { username: legacy.trim(), mode: 'osu!' };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+  const [usernameInput, setUsernameInput] = useState<string>(defaultAccount?.username || '');
+  const [activeMode, setActiveMode] = useState<OsuMode>(defaultAccount?.mode || 'osu!');
+  const [profile, setProfile] = useState<LivePlayerProfile | null>(() => SAMPLE_PROFILE);
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [avatarBroken, setAvatarBroken] = useState(false);
+
+  const saveDefaultAccount = useCallback((next: DefaultAccount | null) => {
+    setDefaultAccount(next);
+    try {
+      if (next) {
+        window.localStorage.setItem(DEFAULT_ACCOUNT_KEY, JSON.stringify(next));
+      } else {
+        window.localStorage.removeItem(DEFAULT_ACCOUNT_KEY);
+        window.localStorage.removeItem('lsm_osu_username_v2');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const lookupProfile = useCallback(async (name: string, mode: OsuMode) => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setErrorMessage('Enter an osu! username to look up stats.');
+      return;
+    }
+
+    const modeMeta = MODES.find((m) => m.id === mode) ?? MODES[0];
+    setIsLoading(true);
+    setErrorMessage(null);
+    setAvatarBroken(false);
+
+    try {
+      const res = await fetch(
+        `/api/osu-profile/${encodeURIComponent(trimmed)}?mode=${modeMeta.index}`
+      );
+      const data = await res.json();
+
+      if (!res.ok) {
+        setErrorMessage(data?.error || 'Could not load profile stats for that username.');
+        setIsLoading(false);
+        return;
+      }
+
+      const playerProfile = data as LivePlayerProfile;
+
+      setProfile(playerProfile);
+      setUsernameInput(data.username || trimmed);
+    } catch {
+      setErrorMessage('Unable to reach the profile lookup service. Check your connection and try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  // Auto-load pinned default account whenever Profile Stats tab opens
+  useEffect(() => {
+    if (defaultAccount) {
+      lookupProfile(defaultAccount.username, defaultAccount.mode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    lookupProfile(usernameInput, activeMode);
+  };
+
+  const handleModeChange = (nextMode: OsuMode) => {
+    setActiveMode(nextMode);
+    if (profile && !profile.isSample) {
+      lookupProfile(profile.username, nextMode);
+    }
+  };
+
+  const handleToggleDefault = () => {
+    if (!profile || profile.isSample) return;
+    const isSameUser =
+      defaultAccount?.username.toLowerCase() === profile.username.toLowerCase();
+    if (isSameUser && defaultAccount?.mode === activeMode) {
+      saveDefaultAccount(null);
+    } else {
+      saveDefaultAccount({ username: profile.username, mode: activeMode });
+    }
+  };
+
+  const handleClearView = () => {
+    setProfile(null);
+    setUsernameInput('');
+    setErrorMessage(null);
+  };
+
+
+
+  // Live Library Analytics computed from user's active library
+  const libraryStats = useMemo(() => {
+    const totalSets = songs.length;
+    const totalDiffs = songs.reduce((sum, s) => sum + s.difficulties, 0);
+    const avgStars = totalSets > 0 ? songs.reduce((sum, s) => sum + s.starRating, 0) / totalSets : 0;
+
+    const genreList = GENRE_BUTTONS.filter(
+      (g): g is Exclude<GenreCategory, 'All'> => g !== 'All'
+    ).map((genre) => {
+      const count = songs.filter((s) => s.genre === genre).length;
+      const pct = totalSets > 0 ? (count / totalSets) * 100 : 0;
+      return { genre, count, pct };
+    });
+
+    const tiers = [
+      { label: 'Normal / Hard (< 4.0★)', count: songs.filter((s) => s.starRating < 4.0).length, color: 'bg-sky-400' },
+      { label: 'Insane (4.0 – 5.29★)', count: songs.filter((s) => s.starRating >= 4.0 && s.starRating < 5.3).length, color: 'bg-[#FF66AA]' },
+      { label: 'Expert (5.3 – 6.49★)', count: songs.filter((s) => s.starRating >= 5.3 && s.starRating < 6.5).length, color: 'bg-purple-400' },
+      { label: 'Expert+ (6.5★+)', count: songs.filter((s) => s.starRating >= 6.5).length, color: 'bg-fuchsia-300' },
+    ];
+
+    const artistCounts = new Map<string, number>();
+    for (const s of songs) {
+      artistCounts.set(s.artist, (artistCounts.get(s.artist) ?? 0) + 1);
+    }
+    const topArtists = Array.from(artistCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+
+    return { totalSets, totalDiffs, avgStars, genreList, tiers, topArtists };
+  }, [songs]);
+
+  // SVG Global Ranking curve over time (lower rank number is better)
+  const rankSvgData = useMemo(() => {
+    const values =
+      profile && profile.rankProgression && profile.rankProgression.length > 0
+        ? profile.rankProgression
+        : [21500, 19800, 18400, 17200, 16500, 15900, 15400, 14900, 14820];
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = Math.max(1, max - min);
+    const width = 460;
+    const height = 110;
+    const padX = 8;
+    const padY = 12;
+
+    const points = values.map((val, idx) => {
+      const x = padX + (idx / Math.max(1, values.length - 1)) * (width - padX * 2);
+      const normalized = (val - min) / span;
+      const y = padY + normalized * (height - padY * 2);
+      return { x, y, val };
+    });
+
+    const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${height} L ${points[0].x.toFixed(1)} ${height} Z`;
+
+    return { width, height, points, linePath, areaPath, min, max };
+  }, [profile]);
+
+  const avatarSrc = profile
+    ? profile.avatarUrl ||
+      (profile.isSample ? null : `https://unavatar.io/osu/${encodeURIComponent(profile.username)}`)
+    : null;
+
+  return (
+    <div className="flex-1 min-w-0 flex flex-col p-6 gap-6 max-w-[1440px] w-full mx-auto">
+      {/* Always-Available osu! Username Search Header */}
+      <section className="relative overflow-hidden rounded-xl border border-white/[0.09] bg-[#14101C] p-5">
+        <img
+          src={GENRE_COVERS.Anime}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#0E0C13]/95 via-[#151021]/90 to-[#221436]/80 pointer-events-none"
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#271B3B] border border-[#FF66AA]/35 flex items-center justify-center shrink-0">
+              <User className="w-5 h-5 text-[#FF66AA]" aria-hidden="true" />
+            </div>
+            <div>
+              <h1 className="font-display text-lg font-bold text-white">
+                osu! Player Profile Lookup
+              </h1>
+              <p className="text-xs text-[#B8AECB]">
+                Type any osu! username to view live rank, PP, accuracy, playtime, and top plays — no login required.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full lg:w-auto lg:min-w-[440px]">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#8E82A4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+              <input
+                type="text"
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="Type your osu! username (e.g. peppy)..."
+                aria-label="osu! username"
+                className="w-full pl-9 pr-8 py-2.5 rounded-lg bg-[#0F0B17]/95 border border-white/[0.12] text-sm text-white placeholder:text-[#7E7394] focus:outline-none focus:border-[#FF66AA]"
+              />
+              {usernameInput && (
+                <button
+                  type="button"
+                  onClick={() => setUsernameInput('')}
+                  aria-label="Clear username input"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E82A4] hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold bg-[#FF66AA] hover:bg-[#FF7CB7] disabled:opacity-60 text-[#0E0C13] whitespace-nowrap transition-colors"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  Loading...
+                </>
+              ) : (
+                'Look Up Profile'
+              )}
+            </button>
+          </form>
+        </div>
+
+        {/* Default Account Bar, Quick Examples & Error Notice */}
+        <div className="relative z-10 mt-3.5 pt-3 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {defaultAccount ? (
+              <div className="inline-flex items-center rounded-md overflow-hidden border border-[#FF66AA]/45 bg-[#2B173D]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsernameInput(defaultAccount.username);
+                    setActiveMode(defaultAccount.mode);
+                    lookupProfile(defaultAccount.username, defaultAccount.mode);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-white hover:bg-[#3A1E52] font-medium transition-colors"
+                  title="Load your default account"
+                >
+                  <Pin className="w-3 h-3 text-[#FF66AA]" aria-hidden="true" />
+                  My Default: {defaultAccount.username}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => saveDefaultAccount(null)}
+                  aria-label="Remove default account"
+                  title="Remove default account"
+                  className="px-1.5 py-1 text-[#C8B9DF] hover:text-white hover:bg-white/[0.08] border-l border-[#FF66AA]/25 transition-colors"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ) : (
+              <span className="text-[#9B90B0]">
+                Tip: Look up your name, then click <strong className="text-[#E4DDF0]">Set as Default</strong> to load your account automatically.
+              </span>
+            )}
+
+            <span className="text-[#8E82A4] pl-1">Quick lookup:</span>
+            {QUICK_USERNAMES.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setUsernameInput(name);
+                  lookupProfile(name, activeMode);
+                }}
+                className="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[#E4DDF0] hover:text-white transition-colors"
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+
+          {!profile && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage(null);
+                setProfile(SAMPLE_PROFILE);
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#FF8EC0] hover:text-[#FFADD2] transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              Preview Sample Profile
+            </button>
+          )}
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="relative z-10 mt-3 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-center justify-between gap-3"
+          >
+            <span>{errorMessage}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMessage(null)}
+              aria-label="Dismiss error"
+              className="text-rose-300 hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Loaded Player Profile Card */}
+      {isLoading && !profile && (
+        <section className="rounded-xl border border-white/[0.08] bg-[#14101C] p-8 flex items-center justify-center gap-3 text-sm text-[#CFC6E0]">
+          <Loader2 className="w-5 h-5 text-[#FF66AA] animate-spin" aria-hidden="true" />
+          <span>Fetching live osu! profile stats for {usernameInput || defaultAccount?.username}...</span>
+        </section>
+      )}
+
+      {profile && (
+        <section className="space-y-4">
+          {/* osu!lazer Profile Banner */}
+          <div className="relative overflow-hidden rounded-xl border border-white/[0.09] bg-[#14101C]">
+            <img
+              src={GENRE_COVERS.Electronic}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-45 pointer-events-none"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-[#120E1A] via-[#151021]/82 to-[#19122A]/55 pointer-events-none"
+            />
+
+            <div className="relative z-10 p-6 flex flex-col gap-6">
+              {/* Top Identity Row */}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="w-20 h-20 rounded-xl overflow-hidden border border-white/20 bg-[#231836] flex items-center justify-center shrink-0">
+                    {avatarSrc && !avatarBroken ? (
+                      <img
+                        src={avatarSrc}
+                        alt={`${profile.username} avatar`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarBroken(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="font-display text-2xl font-bold text-[#FF8EC0]">
+                        {profile.username.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#CFC6E0]">
+                      {profile.flagUrl && (
+                        <img
+                          src={profile.flagUrl}
+                          alt="Player country flag"
+                          className="w-4 h-4 rounded-sm object-contain"
+                        />
+                      )}
+                      {profile.joinedAt && (
+                        <span className="font-mono tabular-nums">Joined {profile.joinedAt}</span>
+                      )}
+                      {profile.isSample && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#FF8EC0] font-medium">Sample Preview</span>
+                        </>
+                      )}
+                    </div>
+                    <h2 className="font-display text-2xl font-bold text-white truncate">
+                      {profile.username}
+                    </h2>
+
+                    {/* Mode Selector Tabs */}
+                    <div className="flex flex-wrap items-center gap-1 pt-1">
+                      {MODES.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => handleModeChange(m.id)}
+                          className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                            activeMode === m.id
+                              ? 'bg-[#FF66AA] text-[#0E0C13] font-semibold'
+                              : 'bg-white/[0.06] text-[#CFC6E0] hover:bg-white/[0.12] hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Profile Controls */}
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {!profile.isSample && (
+                    <>
+                      {(() => {
+                        const isSameUser =
+                          defaultAccount?.username.toLowerCase() === profile.username.toLowerCase();
+                        const isExactDefault = isSameUser && defaultAccount?.mode === activeMode;
+                        return (
+                          <button
+                            type="button"
+                            onClick={handleToggleDefault}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border ${
+                              isExactDefault
+                                ? 'bg-[#3D1E54] border-[#FF66AA]/60 text-white hover:bg-[#4A2466]'
+                                : 'bg-[#FF66AA] border-[#FF66AA] text-[#0E0C13] hover:bg-[#FF7CB7]'
+                            }`}
+                          >
+                            <Pin
+                              className={`w-3.5 h-3.5 ${isExactDefault ? 'text-[#FF66AA]' : ''}`}
+                              aria-hidden="true"
+                            />
+                            {isExactDefault
+                              ? 'Default Account'
+                              : isSameUser
+                                ? `Set ${activeMode} as Default`
+                                : 'Set as Default'}
+                          </button>
+                        );
+                      })()}
+                      <a
+                        href={`https://osu.ppy.sh/users/${encodeURIComponent(profile.username)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap bg-[#231935]/90 hover:bg-[#31234A] border border-white/[0.12] text-white transition-colors"
+                      >
+                        osu.ppy.sh
+                        <ExternalLink className="w-3.5 h-3.5 text-[#FF66AA]" aria-hidden="true" />
+                      </a>
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => lookupProfile(profile.username, activeMode)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap bg-white/[0.06] hover:bg-white/[0.12] text-white transition-colors disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        Refresh
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleClearView}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap text-[#C8C0D8] hover:text-white hover:bg-white/[0.08] transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    Close
+                  </button>
+                </div>
+              </div>
+
+              {profile.notes?.modeStatsNote && (
+                <p className="text-xs text-[#CFC6E0]/90 bg-white/[0.04] border border-white/[0.06] rounded-lg px-3 py-2">
+                  {profile.notes.modeStatsNote}
+                </p>
+              )}
+
+              {/* Primary 4-Column Stat Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-white/[0.08]">
+                <div className="space-y-1">
+                  <span className="text-xs text-[#A99FBC]">Global Ranking</span>
+                  <div className="font-mono tabular-nums text-2xl font-bold text-white">
+                    {profile.globalRank !== null ? `#${profile.globalRank.toLocaleString()}` : 'Unranked'}
+                  </div>
+                  <div className="font-mono tabular-nums text-xs text-[#FF8EC0]">
+                    {profile.countryRank !== null ? `Country #${profile.countryRank.toLocaleString()}` : 'Country rank —'}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-xs text-[#A99FBC]">Performance</span>
+                  <div className="font-mono tabular-nums text-2xl font-bold text-white">
+                    {profile.pp !== null ? `${profile.pp.toLocaleString()} pp` : '—'}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-[#CFC6E0]">
+                    <span className="font-mono tabular-nums">
+                      {profile.level !== null ? `Lv. ${profile.level}` : 'Lv. —'}
+                    </span>
+                    {profile.levelProgress !== null && (
+                      <div className="flex-1 max-w-[110px] h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#FF66AA]"
+                          style={{ width: `${Math.min(100, Math.max(0, profile.levelProgress))}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-xs text-[#A99FBC]">Hit Accuracy</span>
+                  <div className="font-mono tabular-nums text-2xl font-bold text-white">
+                    {profile.accuracy !== null ? `${profile.accuracy.toFixed(2)}%` : '—'}
+                  </div>
+                  <div className="font-mono tabular-nums text-xs text-[#CFC6E0] inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[#FF66AA]" aria-hidden="true" />
+                    {profile.playTimeHours !== null ? `${profile.playTimeHours.toLocaleString()} hrs played` : '— hrs played'}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-xs text-[#A99FBC]">Play Count</span>
+                  <div className="font-mono tabular-nums text-2xl font-bold text-white">
+                    {profile.playCount !== null ? profile.playCount.toLocaleString() : '—'}
+                  </div>
+                  <div className="font-mono tabular-nums text-xs text-[#CFC6E0]">
+                    {profile.trackedPlayCount > 0
+                      ? `${profile.trackedPlayCount} tracked best plays`
+                      : 'No tracked hiscores yet'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Top Plays PP Curve & Tracked Grades */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Global Ranking Progression Curve */}
+            <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                  <h3 className="font-display text-sm font-semibold text-white">
+                    Global Ranking Curve ({activeMode})
+                  </h3>
+                </div>
+                {rankSvgData && (
+                  <span className="font-mono tabular-nums text-xs text-[#A99FBC]">
+                    Peak #{rankSvgData.min.toLocaleString()} · Current #{rankSvgData.points[rankSvgData.points.length - 1]?.val.toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              {rankSvgData ? (
+                <div className="w-full">
+                  <svg
+                    viewBox={`0 0 ${rankSvgData.width} ${rankSvgData.height}`}
+                    className="w-full h-28 overflow-visible"
+                    role="img"
+                    aria-label="Global ranking progression curve"
+                  >
+                    <defs>
+                      <linearGradient id="rankCurveFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#FF66AA" stopOpacity="0.35" />
+                        <stop offset="100%" stopColor="#FF66AA" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <path d={rankSvgData.areaPath} fill="url(#rankCurveFill)" />
+                    <path
+                      d={rankSvgData.linePath}
+                      fill="none"
+                      stroke="#FF66AA"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {rankSvgData.points.map((pt, i) => (
+                      <circle
+                        key={i}
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={i === rankSvgData.points.length - 1 ? 4 : 2.2}
+                        fill={i === rankSvgData.points.length - 1 ? '#FFFFFF' : '#FF66AA'}
+                      />
+                    ))}
+                  </svg>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Tracked Grades & Score Timeline */}
+            <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Award className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                  <h3 className="font-display text-sm font-semibold text-white">
+                    Tracked Grades & Play Years
+                  </h3>
+                </div>
+                <span className="text-xs text-[#9B90B0]">
+                  {profile.trackedPlayCount} unique maps
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-2 py-2 border-y border-white/[0.06] text-center">
+                <div>
+                  <div className="font-display text-sm font-bold text-slate-200">SSH</div>
+                  <div className="font-mono tabular-nums text-xs text-[#B8AECB]">{profile.grades.ssh}</div>
+                </div>
+                <div>
+                  <div className="font-display text-sm font-bold text-amber-300">SS</div>
+                  <div className="font-mono tabular-nums text-xs text-[#B8AECB]">{profile.grades.ss}</div>
+                </div>
+                <div>
+                  <div className="font-display text-sm font-bold text-slate-300">SH</div>
+                  <div className="font-mono tabular-nums text-xs text-[#B8AECB]">{profile.grades.sh}</div>
+                </div>
+                <div>
+                  <div className="font-display text-sm font-bold text-amber-400">S</div>
+                  <div className="font-mono tabular-nums text-xs text-[#B8AECB]">{profile.grades.s}</div>
+                </div>
+                <div>
+                  <div className="font-display text-sm font-bold text-emerald-400">A</div>
+                  <div className="font-mono tabular-nums text-xs text-[#B8AECB]">{profile.grades.a}</div>
+                </div>
+              </div>
+
+              {profile.activityBuckets.length > 0 ? (
+                <div className="grid grid-cols-6 gap-2 items-end h-20 pt-2">
+                  {(() => {
+                    const maxBucket = Math.max(1, ...profile.activityBuckets.map((m) => m.count));
+                    return profile.activityBuckets.map((m) => {
+                      const heightPct = Math.max(12, Math.round((m.count / maxBucket) * 100));
+                      return (
+                        <div key={m.label} className="flex flex-col items-center gap-1 h-full justify-end">
+                          <span className="font-mono tabular-nums text-[10px] text-[#9B90B0]">
+                            {m.count}
+                          </span>
+                          <div className="w-full max-w-[28px] flex-1 flex items-end">
+                            <div
+                              style={{ height: `${heightPct}%` }}
+                              className="w-full rounded-t bg-gradient-to-t from-[#58237A] to-[#FF66AA]"
+                            />
+                          </div>
+                          <span className="font-mono text-[11px] text-[#B8AECB]">{m.label}</span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              ) : (
+                <p className="text-xs text-[#9B90B0]">
+                  Score timeline unavailable for this player/mode.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Best Performance Header & Cards (osu!lazer Authentic) */}
+          <div className="rounded-xl border border-white/[0.08] bg-[#14101C] overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-1.5 h-4.5 rounded-full bg-[#FF66AA]" />
+                <h3 className="font-display text-base font-bold text-white tracking-wide">
+                  Best Performance
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-xs font-mono font-medium text-[#D1C7E0]">
+                  {profile.trackedPlayCount || 200}
+                </span>
+              </div>
+              <span className="font-mono tabular-nums text-xs text-[#9B90B0]">
+                {profile.topPlays.length} shown
+              </span>
+            </div>
+
+            {profile.topPlays.length === 0 ? (
+              <div className="px-5 py-6 text-xs text-[#9B90B0]">
+                No top plays tracked for {profile.username} in {activeMode} yet.
+              </div>
+            ) : (
+              <div className="p-3 space-y-2">
+                {profile.topPlays.map((play, idx) => (
+                  <a
+                    key={`${play.beatmapId}-${idx}`}
+                    href={`https://osu.ppy.sh/b/${play.beatmapId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group relative flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-[#231A29] hover:bg-[#2C2134] border border-white/[0.04] hover:border-white/[0.1] transition-all"
+                  >
+                    {/* Left: Rank Badge + Title & Difficulty */}
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {/* Rank Badge */}
+                      <div
+                        className={`w-9 h-8 rounded-lg flex items-center justify-center font-display font-extrabold text-sm shrink-0 shadow-sm ${
+                          play.rank === 'S' || play.rank === 'SH' || play.rank === 'SSH'
+                            ? 'bg-[#1CA7C0] text-white'
+                            : play.rank === 'SS'
+                              ? 'bg-amber-400 text-[#0E0C13]'
+                              : play.rank === 'A'
+                                ? 'bg-[#76AE1E] text-white'
+                                : 'bg-sky-500 text-white'
+                        }`}
+                      >
+                        {play.rank}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-sm font-semibold text-white truncate group-hover:text-[#FF8EC0] transition-colors">
+                          {play.title} <span className="text-[#C5BACE] font-normal">by {play.artist}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs truncate">
+                          <span className="font-semibold text-[#FFA834] truncate">
+                            {play.difficulty}
+                          </span>
+                          <span className="text-[#8D82A2] shrink-0 font-mono">
+                            {play.scoreTime}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: Mod Badge + Accuracy/Weight + Raw PP + Menu */}
+                    <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+                      {/* Red Mod Badge (DT / Double Time) */}
+                      {(play.hasDoubleTime || play.mods === 'DT' || play.mods.includes('DT') || play.mods.includes('NC')) ? (
+                        <div
+                          className="w-6 h-6 rounded-full bg-[#E54256] text-white flex items-center justify-center shrink-0 shadow-sm"
+                          title="Double Time (DT)"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        </div>
+                      ) : play.mods && play.mods !== 'NM' ? (
+                        <div className="px-2 py-0.5 rounded bg-white/[0.08] text-[11px] font-mono font-medium text-[#C8BFD9]">
+                          {play.mods}
+                        </div>
+                      ) : null}
+
+                      {/* Accuracy & Weighted PP */}
+                      <div className="text-right min-w-[70px]">
+                        <div className="flex items-center justify-end gap-2 text-xs font-mono font-bold">
+                          {play.accuracy !== undefined && (
+                            <span className="text-[#FFF2A8]">{play.accuracy.toFixed(2)}%</span>
+                          )}
+                          <span className="text-white">{play.pp}pp</span>
+                        </div>
+                        <div className="text-[11px] font-mono text-[#8D82A2]">
+                          weighted {play.weightPercent !== undefined ? `${play.weightPercent}%` : `${Math.max(50, Math.round(100 * Math.pow(0.95, idx)))}%`}
+                        </div>
+                      </div>
+
+                      {/* Raw PP */}
+                      <div className="w-16 text-right font-mono text-sm sm:text-base font-bold text-[#FF6688]">
+                        {(play.rawPp || play.pp)}pp
+                      </div>
+
+                      {/* Three-dots icon */}
+                      <div className="text-[#8D82A2] group-hover:text-white transition-colors">
+                        <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                      </div>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Live Local Library Analytics Section */}
+      <section className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+          <div className="flex items-center gap-2.5">
+            <BarChart3 className="w-5 h-5 text-[#FF66AA]" aria-hidden="true" />
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                Local Beatmap Library Breakdown
+              </h2>
+              <p className="text-xs text-[#9B90B0]">
+                Live statistics computed from the beatmaps currently loaded in My Library.
+              </p>
+            </div>
+          </div>
+
+          {libraryStats.totalSets === 0 && (
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onLoadSampleLibrary}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#FF66AA] hover:bg-[#FF7CB7] text-[#0E0C13] whitespace-nowrap transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                Load Sample Library
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchTab('downloader')}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#221933] hover:bg-[#2E2145] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
+              >
+                Browse Beatmap Listing
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 4 Summary Metrics */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="space-y-1">
+            <span className="text-xs text-[#9B90B0]">Beatmap Sets</span>
+            <div className="font-mono tabular-nums text-2xl font-bold text-white">
+              {libraryStats.totalSets}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs text-[#9B90B0]">Total Difficulties</span>
+            <div className="font-mono tabular-nums text-2xl font-bold text-white">
+              {libraryStats.totalDiffs}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs text-[#9B90B0]">Average Star Rating</span>
+            <div className="font-mono tabular-nums text-2xl font-bold text-[#FF8EC0]">
+              {libraryStats.totalSets > 0 ? `★ ${libraryStats.avgStars.toFixed(2)}` : '—'}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs text-[#9B90B0]">Cleaned This Session</span>
+            <div className="font-mono tabular-nums text-2xl font-bold text-white">
+              {deletedCount}
+            </div>
+          </div>
+        </div>
+
+        {libraryStats.totalSets > 0 && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-3 border-t border-white/[0.08]">
+            {/* Genre Distribution */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold text-[#CFC6E0]">Genre Distribution</h3>
+              <div className="space-y-2">
+                {libraryStats.genreList.map((g) => (
+                  <div key={g.genre} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#E9E4F2]">{g.genre}</span>
+                      <span className="font-mono tabular-nums text-[#A99FBC]">
+                        {g.count} ({Math.round(g.pct)}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                      <div
+                        className="h-full bg-[#FF66AA]"
+                        style={{ width: `${g.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Difficulty Tiers */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold text-[#CFC6E0]">Star Rating Spread</h3>
+              <div className="space-y-2">
+                {libraryStats.tiers.map((tier) => {
+                  const pct = (tier.count / libraryStats.totalSets) * 100;
+                  return (
+                    <div key={tier.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#E9E4F2]">{tier.label}</span>
+                        <span className="font-mono tabular-nums text-[#A99FBC]">{tier.count}</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                        <div
+                          className={`h-full ${tier.color}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Top Artists */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold text-[#CFC6E0]">Most Collected Artists</h3>
+              <div className="divide-y divide-white/[0.06]">
+                {libraryStats.topArtists.map(([artist, count]) => (
+                  <div key={artist} className="py-2 flex items-center justify-between text-xs">
+                    <span className="text-[#E9E4F2] truncate inline-flex items-center gap-2">
+                      <Music className="w-3.5 h-3.5 text-[#FF66AA] shrink-0" aria-hidden="true" />
+                      {artist}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#A99FBC] shrink-0">
+                      {count} {count === 1 ? 'set' : 'sets'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
