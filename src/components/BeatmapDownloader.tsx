@@ -329,6 +329,35 @@ function formatDurationSeconds(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const PREVIEW_VOLUME_KEY = 'lsm_preview_volume_v1';
+const PREVIEW_MUTED_KEY = 'lsm_preview_muted_v1';
+
+/**
+ * Slider position (0..1) -> audio gain. A linear map puts 1% at 0.01, which still
+ * sounds loud next to the rest of the mix; the curve makes the low end actually quiet.
+ */
+function previewGain(volume: number, muted: boolean): number {
+  if (muted || volume <= 0) return 0;
+  return Math.pow(volume, 1.8);
+}
+
+function readStoredVolume(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(PREVIEW_VOLUME_KEY));
+    return Number.isFinite(raw) && raw > 0 && raw <= 1 ? raw : 0.45;
+  } catch {
+    return 0.45;
+  }
+}
+
+function readStoredMuted(): boolean {
+  try {
+    return window.localStorage.getItem(PREVIEW_MUTED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function BeatmapDownloader({
   existingOnlineIds,
   existingSongKeys,
@@ -348,8 +377,8 @@ export default function BeatmapDownloader({
   const [mirrorStatus, setMirrorStatus] = useState<string | null>(null);
   const [isSearchingMirror, setIsSearchingMirror] = useState(false);
   const [brokenCoverIds, setBrokenCoverIds] = useState<Set<number>>(new Set());
-  const [previewVolume, setPreviewVolume] = useState(0.45);
-  const [isMuted, setIsMuted] = useState(false);
+  const [previewVolume, setPreviewVolume] = useState(readStoredVolume);
+  const [isMuted, setIsMuted] = useState(readStoredMuted);
   const [showVolumePopover, setShowVolumePopover] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -358,7 +387,17 @@ export default function BeatmapDownloader({
 
   useEffect(() => {
     if (audioRef.current) {
-      audioRef.current.volume = isMuted ? 0 : previewVolume;
+      audioRef.current.volume = previewGain(previewVolume, isMuted);
+    }
+  }, [previewVolume, isMuted]);
+
+  // Remembered across tab switches and restarts, not just while this tab is mounted.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PREVIEW_VOLUME_KEY, String(previewVolume));
+      window.localStorage.setItem(PREVIEW_MUTED_KEY, isMuted ? '1' : '0');
+    } catch {
+      // Storage can be unavailable; the in-memory level still works.
     }
   }, [previewVolume, isMuted]);
 
@@ -471,7 +510,7 @@ export default function BeatmapDownloader({
       }
 
       const audio = new Audio(`https://b.ppy.sh/preview/${onlineId}.mp3`);
-      audio.volume = isMuted ? 0 : previewVolume;
+      audio.volume = previewGain(previewVolume, isMuted);
       audioRef.current = audio;
       setPlayingOnlineId(onlineId);
 
@@ -571,6 +610,23 @@ export default function BeatmapDownloader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Type-to-search: once typing settles the mirror lookup runs on its own, so the
+  // button is only needed to force a refresh.
+  const lastAutoSearchRef = useRef('');
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      lastAutoSearchRef.current = '';
+      return;
+    }
+    if (query === lastAutoSearchRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastAutoSearchRef.current = query;
+      void handleSearchOnlineMirror();
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, handleSearchOnlineMirror]);
+
   const missingInViewCount = useMemo(
     () => filteredCatalog.filter((item) => !existingOnlineIds.has(item.onlineId)).length,
     [filteredCatalog, existingOnlineIds]
@@ -579,11 +635,11 @@ export default function BeatmapDownloader({
   return (
     <div className="flex-1 min-w-0 flex flex-col p-6 gap-5 max-w-[1440px] w-full mx-auto">
       {/* Listing Header & Search */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 flex flex-col gap-4">
+      <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <h1 className="font-display text-xl font-bold text-white">Beatmap Listing</h1>
-            <p className="text-sm text-[#A99FBC]">
+            <p className="text-sm text-[var(--text-muted)]">
               Browse, preview, and download beatmaps directly into your active library.
             </p>
           </div>
@@ -596,14 +652,14 @@ export default function BeatmapDownloader({
                 onClick={() => setShowVolumePopover((open) => !open)}
                 aria-expanded={showVolumePopover}
                 aria-label={`Preview volume: ${isMuted ? 'Muted' : `${Math.round(previewVolume * 100)}%`}`}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 bg-[#211832] hover:bg-[#2D2144] border border-white/[0.1] text-[#F4F1F8] transition-colors focus-visible:outline-2 focus-visible:outline-[#FF66AA]"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-[var(--text-strong)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               >
                 {isMuted || previewVolume === 0 ? (
-                  <VolumeX className="w-4 h-4 text-[#A99FBC]" aria-hidden="true" />
+                  <VolumeX className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
                 ) : previewVolume < 0.5 ? (
-                  <Volume1 className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                  <Volume1 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                  <Volume2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
                 )}
                 <span className="font-mono tabular-nums text-xs">
                   {isMuted ? 'Muted' : `${Math.round(previewVolume * 100)}%`}
@@ -614,11 +670,11 @@ export default function BeatmapDownloader({
                 <div
                   role="dialog"
                   aria-label="Preview volume control"
-                  className="absolute right-0 mt-2 w-60 rounded-xl bg-[#191326] border border-white/[0.12] p-3.5 shadow-2xl z-30 flex flex-col gap-3"
+                  className="absolute right-0 mt-2 w-60 rounded-xl bg-[var(--surface-2)] border border-white/[0.12] p-3.5 shadow-2xl z-30 flex flex-col gap-3"
                 >
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#D6CEE4]">Preview Volume</span>
-                    <span className="font-mono tabular-nums text-[#FF8EC0]">
+                    <span className="font-medium text-[var(--text-muted)]">Preview Volume</span>
+                    <span className="font-mono tabular-nums text-[var(--accent-soft)]">
                       {isMuted ? '0%' : `${Math.round(previewVolume * 100)}%`}
                     </span>
                   </div>
@@ -629,12 +685,12 @@ export default function BeatmapDownloader({
                       onClick={() => setIsMuted((m) => !m)}
                       aria-label={isMuted ? 'Unmute preview audio' : 'Mute preview audio'}
                       title={isMuted ? 'Unmute' : 'Mute'}
-                      className="w-8 h-8 rounded-lg flex items-center justify-center bg-[#241B36] hover:bg-[#312549] border border-white/[0.08] text-white shrink-0 transition-colors"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.08] text-white shrink-0 transition-colors"
                     >
                       {isMuted || previewVolume === 0 ? (
-                        <VolumeX className="w-4 h-4 text-[#A99FBC]" aria-hidden="true" />
+                        <VolumeX className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
                       ) : (
-                        <Volume2 className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                        <Volume2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
                       )}
                     </button>
 
@@ -649,7 +705,7 @@ export default function BeatmapDownloader({
                         if (pct > 0 && isMuted) setIsMuted(false);
                       }}
                       aria-label="Adjust preview volume"
-                      className="w-full accent-[#FF66AA] cursor-pointer"
+                      className="w-full accent-[var(--accent)] cursor-pointer"
                     />
                   </div>
                 </div>
@@ -662,7 +718,7 @@ export default function BeatmapDownloader({
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[240px]">
             <Search
-              className="w-4 h-4 text-[#877C9B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 text-[var(--text-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -674,14 +730,14 @@ export default function BeatmapDownloader({
               }}
               placeholder="Search beatmaps by title, artist, mapper, tags, or OnlineID..."
               aria-label="Search beatmap listing"
-              className="w-full pl-9 pr-8 py-2.5 rounded-lg bg-[#1A1426] border border-white/[0.1] text-sm text-white placeholder:text-[#7D7291] focus:outline-none focus:border-[#FF66AA]"
+              className="w-full pl-9 pr-8 py-2.5 rounded-lg bg-[var(--surface-2)] border border-white/[0.1] text-sm text-white placeholder:text-[var(--text-subtle)] focus:outline-none focus:border-[var(--accent)]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear listing search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#877C9B] hover:text-white"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-subtle)] hover:text-white"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -692,9 +748,9 @@ export default function BeatmapDownloader({
             type="button"
             onClick={() => void handleSearchOnlineMirror()}
             disabled={isSearchingMirror}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 bg-[#251A38] hover:bg-[#32224C] border border-white/[0.1] text-white disabled:opacity-50 transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-white disabled:opacity-50 transition-colors"
           >
-            <Globe className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+            <Globe className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             {isSearchingMirror ? 'Searching Mirror...' : 'Search Online Mirror'}
           </button>
 
@@ -705,7 +761,7 @@ export default function BeatmapDownloader({
                 setCatalog(INITIAL_CATALOG);
                 setMirrorStatus(null);
               }}
-              className="px-3 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 text-[#C4BAD6] hover:text-white hover:bg-white/[0.05]"
+              className="px-3 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 text-[var(--text-muted)] hover:text-white hover:bg-white/[0.05]"
             >
               Reset Catalog
             </button>
@@ -716,7 +772,7 @@ export default function BeatmapDownloader({
         <div className="flex flex-wrap items-center justify-between gap-4 pt-1 border-t border-white/[0.06]">
           <div className="flex flex-wrap items-center gap-4">
             {/* Status Filter */}
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#100C17] border border-white/[0.06]">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-2)] border border-white/[0.06]">
               {STATUS_OPTIONS.map((status) => (
                 <button
                   key={status}
@@ -724,8 +780,8 @@ export default function BeatmapDownloader({
                   onClick={() => setStatusFilter(status)}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                     statusFilter === status
-                      ? 'bg-[#3D1E54] text-white'
-                      : 'text-[#9B90B0] hover:text-white'
+                      ? 'bg-[var(--surface-active)] text-white'
+                      : 'text-[var(--text-muted)] hover:text-white'
                   }`}
                 >
                   {status}
@@ -734,7 +790,7 @@ export default function BeatmapDownloader({
             </div>
 
             {/* Game Mode Filter */}
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#100C17] border border-white/[0.06]">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--surface-2)] border border-white/[0.06]">
               {MODE_OPTIONS.map((mode) => (
                 <button
                   key={mode}
@@ -742,8 +798,8 @@ export default function BeatmapDownloader({
                   onClick={() => setModeFilter(mode)}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                     modeFilter === mode
-                      ? 'bg-[#3D1E54] text-white'
-                      : 'text-[#9B90B0] hover:text-white'
+                      ? 'bg-[var(--surface-active)] text-white'
+                      : 'text-[var(--text-muted)] hover:text-white'
                   }`}
                 >
                   {mode}
@@ -757,7 +813,7 @@ export default function BeatmapDownloader({
               aria-label="Filter beatmap listing by genre"
               value={genreFilter}
               onChange={(e) => setGenreFilter(e.target.value as GenreCategory)}
-              className="px-3 py-1.5 rounded-lg bg-[#1A1426] border border-white/[0.1] text-xs font-medium text-[#E9E4F2] focus:outline-none focus:border-[#FF66AA]"
+              className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] border border-white/[0.1] text-xs font-medium text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               {GENRE_BUTTONS.map((g) => (
                 <option key={g} value={g}>
@@ -770,7 +826,7 @@ export default function BeatmapDownloader({
               aria-label="Sort beatmap listing"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as ListingSort)}
-              className="px-3 py-1.5 rounded-lg bg-[#1A1426] border border-white/[0.1] text-xs font-medium text-[#E9E4F2] focus:outline-none focus:border-[#FF66AA]"
+              className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] border border-white/[0.1] text-xs font-medium text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="popular">Most Popular</option>
               <option value="rated">Most Favourited</option>
@@ -783,7 +839,7 @@ export default function BeatmapDownloader({
 
       {/* Notices */}
       {(mirrorStatus || previewNote) && (
-        <div className="px-4 py-2.5 rounded-lg bg-[#1B1528] border border-white/[0.08] flex items-center justify-between gap-3 text-xs text-[#D6CEE4]">
+        <div className="px-4 py-2.5 rounded-lg bg-[#1B1528] border border-white/[0.08] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
           <span>{previewNote ?? mirrorStatus}</span>
           <button
             type="button"
@@ -792,7 +848,7 @@ export default function BeatmapDownloader({
               setPreviewNote(null);
             }}
             aria-label="Dismiss message"
-            className="text-[#8E82A4] hover:text-white p-1"
+            className="text-[var(--text-subtle)] hover:text-white p-1"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -801,7 +857,7 @@ export default function BeatmapDownloader({
 
       {/* Beatmap Card Grid */}
       {filteredCatalog.length === 0 ? (
-        <div className="rounded-xl border border-white/[0.08] bg-[#14101C] py-16 text-center text-sm text-[#9B90B0]">
+        <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] py-16 text-center text-sm text-[var(--text-muted)]">
           No beatmap sets match your current filters.
         </div>
       ) : (
@@ -825,7 +881,7 @@ export default function BeatmapDownloader({
             return (
               <div
                 key={item.onlineId}
-                className="group relative overflow-hidden rounded-xl border border-white/[0.09] bg-[#14101C] min-h-[126px] flex items-stretch justify-between gap-4 p-4"
+                className="group relative overflow-hidden rounded-xl border border-white/[0.09] bg-[var(--surface)] min-h-[126px] flex items-stretch justify-between gap-4 p-4"
               >
                 {/* Overlaid Beatmap Cover Art */}
                 {!isBroken ? (
@@ -854,7 +910,7 @@ export default function BeatmapDownloader({
                 {/* Scrim Overlay */}
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-r from-[#0E0C13]/95 via-[#151021]/82 to-[#1B132B]/52 pointer-events-none"
+                  className="absolute inset-0 bg-gradient-to-r from-[var(--bg)]/95 via-[var(--surface-2)]/82 to-[var(--surface-2)]/52 pointer-events-none"
                 />
 
                 {/* Left Metadata */}
@@ -866,7 +922,7 @@ export default function BeatmapDownloader({
                           item.status === 'Ranked'
                             ? 'text-emerald-300 font-medium'
                             : item.status === 'Loved'
-                              ? 'text-[#FF8EC0] font-medium'
+                              ? 'text-[var(--accent-soft)] font-medium'
                               : 'text-sky-300 font-medium'
                         }
                       >
@@ -885,7 +941,7 @@ export default function BeatmapDownloader({
                     <h2 className="font-display text-base font-bold text-white truncate">
                       {item.title}
                     </h2>
-                    <p className="text-xs text-[#CFC6E0] truncate">
+                    <p className="text-xs text-[var(--text-muted)] truncate">
                       {item.artist} · mapped by <span className="text-white">{item.creator}</span>
                     </p>
                   </div>
@@ -906,12 +962,12 @@ export default function BeatmapDownloader({
                       </span>
                     </div>
 
-                    <span className="text-[#A99FBC] font-mono tabular-nums">
+                    <span className="text-[var(--text-muted)] font-mono tabular-nums">
                       {formatCompactCount(item.plays)} plays
                     </span>
 
-                    <span className="text-[#A99FBC] font-mono tabular-nums inline-flex items-center gap-1">
-                      <Heart className="w-3 h-3 text-[#FF66AA]" aria-hidden="true" />
+                    <span className="text-[var(--text-muted)] font-mono tabular-nums inline-flex items-center gap-1">
+                      <Heart className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                       {formatCompactCount(item.favorites)}
                     </span>
                   </div>
@@ -927,8 +983,8 @@ export default function BeatmapDownloader({
                       title={isPlaying ? 'Stop Preview' : 'Play Audio Preview'}
                       className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-colors ${
                         isPlaying
-                          ? 'bg-[#FF66AA] border-[#FF66AA] text-[#0E0C13]'
-                          : 'bg-[#1D152C]/90 hover:bg-[#2B1F40] border-white/[0.12] text-white'
+                          ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--bg)]'
+                          : 'bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border-white/[0.12] text-white'
                       }`}
                     >
                       {isPlaying ? (
@@ -943,7 +999,7 @@ export default function BeatmapDownloader({
                       download
                       title="Download .osz from mirror"
                       aria-label={`Download .osz for ${item.title}`}
-                      className="w-9 h-9 rounded-lg flex items-center justify-center bg-[#1D152C]/90 hover:bg-[#2B1F40] border border-white/[0.12] text-[#CFC6E0] hover:text-white transition-colors"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-white/[0.12] text-[var(--text-muted)] hover:text-white transition-colors"
                     >
                       <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                     </a>
@@ -953,7 +1009,7 @@ export default function BeatmapDownloader({
                     <button
                       type="button"
                       onClick={onSwitchToLibrary}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap bg-[#311A45]/90 hover:bg-[#3E2157] border border-[#FF66AA]/50 text-[#FF8EC0] transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap bg-[#311A45]/90 hover:bg-[#3E2157] border border-[var(--accent)]/50 text-[var(--accent-soft)] transition-colors"
                     >
                       <Check className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
                       In Library
@@ -963,7 +1019,7 @@ export default function BeatmapDownloader({
                       type="button"
                       onClick={() => handleDownloadBeatmap(item)}
                       disabled={isDownloading}
-                      className="relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap bg-[#FF66AA] hover:bg-[#FF7CB7] text-[#0E0C13] disabled:cursor-wait transition-colors"
+                      className="relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg)] disabled:cursor-wait transition-colors"
                     >
                       {isDownloading && (
                         <span

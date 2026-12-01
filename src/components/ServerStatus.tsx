@@ -72,13 +72,6 @@ const SERVICE_ENDPOINTS: ServiceEndpoint[] = [
     url: 'https://catboy.best/api/v2/search?limit=1',
     corsReadable: true,
   },
-  {
-    id: 'mirror-nerinyan',
-    name: 'Nerinyan Beatmap Mirror',
-    role: 'Secondary beatmap listing & .osz mirror',
-    url: 'https://api.nerinyan.moe/search?ps=1',
-    corsReadable: true,
-  },
 ];
 
 const LAG_THRESHOLD_MS = 450;
@@ -253,7 +246,7 @@ export default function ServerStatus() {
   return (
     <div className="flex-1 min-w-0 flex flex-col p-6 gap-6 max-w-[1440px] w-full mx-auto">
       {/* Header & Controls */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 flex flex-wrap items-center justify-between gap-4">
+      <section className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <div
             className={`w-11 h-11 rounded-xl flex items-center justify-center border shrink-0 ${
@@ -270,7 +263,7 @@ export default function ServerStatus() {
             <h1 className="font-display text-xl font-bold text-white truncate">
               {summary.overallLabel}
             </h1>
-            <p className="text-xs text-[#A99FBC]">
+            <p className="text-xs text-[var(--text-muted)]">
               Live browser latency probes across osu! endpoints and beatmap mirrors
               {lastRunAt ? ` · Last checked ${lastRunAt}` : ''}
             </p>
@@ -278,8 +271,8 @@ export default function ServerStatus() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#1A1426] border border-white/[0.1] text-xs font-medium text-[#A99FBC]">
-            <RefreshCw className={`w-3.5 h-3.5 text-[#FF66AA] ${isChecking ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface-2)] border border-white/[0.1] text-xs font-medium text-[var(--text-muted)]">
+            <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent)] ${isChecking ? 'animate-spin' : ''}`} aria-hidden="true" />
             Auto-checking every 4s
           </span>
         </div>
@@ -287,29 +280,29 @@ export default function ServerStatus() {
 
       {/* Top Metrics Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-4 space-y-1">
-          <span className="text-xs text-[#9B90B0]">Services Healthy</span>
+        <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-4 space-y-1">
+          <span className="text-xs text-[var(--text-muted)]">Services Healthy</span>
           <div className="font-mono tabular-nums text-2xl font-bold text-emerald-300">
             {summary.operational} / {probes.length}
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-4 space-y-1">
-          <span className="text-xs text-[#9B90B0]">Laggy / High Latency</span>
+        <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-4 space-y-1">
+          <span className="text-xs text-[var(--text-muted)]">Laggy / High Latency</span>
           <div className="font-mono tabular-nums text-2xl font-bold text-amber-300">
             {summary.laggy}
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-4 space-y-1">
-          <span className="text-xs text-[#9B90B0]">Unreachable / Blocked</span>
+        <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-4 space-y-1">
+          <span className="text-xs text-[var(--text-muted)]">Unreachable / Blocked</span>
           <div className="font-mono tabular-nums text-2xl font-bold text-red-400">
             {summary.unreachable}
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-4 space-y-1">
-          <span className="text-xs text-[#9B90B0]">Median Latency</span>
+        <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-4 space-y-1">
+          <span className="text-xs text-[var(--text-muted)]">Median Latency</span>
           <div className="font-mono tabular-nums text-2xl font-bold text-white">
             {summary.medianLatency !== null ? `${summary.medianLatency} ms` : '—'}
           </div>
@@ -317,15 +310,15 @@ export default function ServerStatus() {
       </section>
 
       {/* Live Official osu!lazer Status Dashboard (status.ppy.sh) */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#14101C] overflow-hidden flex flex-col">
+      <section className="rounded-xl border border-white/[0.08] bg-[var(--surface)] overflow-hidden flex flex-col">
         <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Users className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+            <Users className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             <div>
               <h2 className="font-display text-sm font-semibold text-white">
                 Official osu! Status & Live lazer Player Count
               </h2>
-              <p className="text-xs text-[#9B90B0]">
+              <p className="text-xs text-[var(--text-muted)]">
                 Live feed from osu!&apos;s official status dashboard (status.ppy.sh)
               </p>
             </div>
@@ -335,9 +328,9 @@ export default function ServerStatus() {
             <button
               type="button"
               onClick={() => setEmbedRefreshKey((k) => k + 1)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#221933] hover:bg-[#2E2145] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
             >
-              <RefreshCw className="w-3.5 h-3.5 text-[#FF66AA]" aria-hidden="true" />
+              <RefreshCw className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
               Reload Feed
             </button>
 
@@ -345,10 +338,10 @@ export default function ServerStatus() {
               href="https://status.ppy.sh/"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#1A1426] hover:bg-[#241B35] border border-white/[0.1] text-[#E9E4F2] whitespace-nowrap transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--surface-2)] hover:bg-[#241B35] border border-white/[0.1] text-[var(--text)] whitespace-nowrap transition-colors"
             >
               <span>Open status.ppy.sh</span>
-              <ExternalLink className="w-3.5 h-3.5 text-[#FF66AA]" aria-hidden="true" />
+              <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
             </a>
           </div>
         </div>
@@ -365,15 +358,15 @@ export default function ServerStatus() {
       </section>
 
       {/* Endpoint Latency Probes */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#14101C] overflow-hidden flex flex-col">
+      <section className="rounded-xl border border-white/[0.08] bg-[var(--surface)] overflow-hidden flex flex-col">
         <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Server className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+            <Server className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             <h2 className="font-display text-sm font-semibold text-white">
               osu! Infrastructure & Mirror Probes
             </h2>
           </div>
-          <span className="font-mono tabular-nums text-xs text-[#9B90B0]">
+          <span className="font-mono tabular-nums text-xs text-[var(--text-muted)]">
             Lag threshold: {LAG_THRESHOLD_MS} ms
           </span>
         </div>
@@ -390,7 +383,7 @@ export default function ServerStatus() {
                     {probe.name}
                   </span>
                 </div>
-                <div className="text-xs text-[#A99FBC] truncate">
+                <div className="text-xs text-[var(--text-muted)] truncate">
                   {probe.role} · {probe.detail}
                 </div>
               </div>
@@ -409,7 +402,7 @@ export default function ServerStatus() {
                           key={idx}
                           style={{ height: `${pct}%` }}
                           className={`w-1.5 rounded-t ${
-                            ms >= LAG_THRESHOLD_MS ? 'bg-amber-400' : 'bg-[#FF66AA]'
+                            ms >= LAG_THRESHOLD_MS ? 'bg-amber-400' : 'bg-[var(--accent)]'
                           }`}
                         />
                       );
@@ -419,7 +412,7 @@ export default function ServerStatus() {
               )}
 
               <div className="flex items-center gap-4 shrink-0">
-                <span className="font-mono tabular-nums text-xs text-[#CFC6E0] w-16 text-right">
+                <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] w-16 text-right">
                   {probe.latencyMs !== null ? `${probe.latencyMs} ms` : '—'}
                 </span>
 
@@ -444,8 +437,8 @@ export default function ServerStatus() {
                   )}
                   {probe.health === 'checking' && (
                     <>
-                      <Wifi className="w-4 h-4 text-[#A99FBC] shrink-0" aria-hidden="true" />
-                      <span className="text-[#A99FBC]">Checking</span>
+                      <Wifi className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+                      <span className="text-[var(--text-muted)]">Checking</span>
                     </>
                   )}
                 </div>

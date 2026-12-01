@@ -8,16 +8,44 @@ export interface BeatmapDifficultyItem {
 
 export interface BeatmapSet {
   id: string;
+  /** Realm object ID, present only for sets read from client.realm. */
+  realmId?: string;
   onlineId: number;
   title: string;
   artist: string;
   creator?: string;
   starRating: number;
+  /** True when starRating is a heuristic for sources without real difficulty data (folder scans). */
+  starRatingEstimated?: boolean;
   tags: string;
   difficulties: number;
   difficultyList?: BeatmapDifficultyItem[];
   genre: Exclude<GenreCategory, 'All'>;
   coverUrl?: string;
+  /** Epoch ms of the newest play across the set, or null/absent when never played. */
+  lastPlayed?: number | null;
+  /** osu! BeatmapSetOnlineStatus: -3 none, -2 graveyard, -1 wip, 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved. */
+  status?: number;
+  /** Longest difficulty in ms, present only for sets read from client.realm. */
+  lengthMs?: number;
+  /** BPM of the set's first difficulty. */
+  bpm?: number;
+}
+
+const BEATMAP_STATUS_LABELS: Record<number, string> = {
+  [-3]: 'Unsubmitted',
+  [-2]: 'Graveyard',
+  [-1]: 'WIP',
+  0: 'Pending',
+  1: 'Ranked',
+  2: 'Approved',
+  3: 'Qualified',
+  4: 'Loved',
+};
+
+export function getBeatmapStatusLabel(status?: number): string {
+  if (typeof status !== 'number') return '';
+  return BEATMAP_STATUS_LABELS[status] ?? '';
 }
 
 export const GENRE_BUTTONS: GenreCategory[] = [
@@ -69,7 +97,7 @@ export function getStarRatingColor(stars: number): string {
   if (stars < 2.0) return 'text-emerald-400';
   if (stars < 2.7) return 'text-sky-400';
   if (stars < 4.0) return 'text-amber-300';
-  if (stars < 5.3) return 'text-[#FF66AA]';
+  if (stars < 5.3) return 'text-[var(--accent)]';
   if (stars < 6.5) return 'text-purple-400';
   return 'text-fuchsia-300';
 }
@@ -78,7 +106,7 @@ export function getDifficultyDotColor(stars: number): string {
   if (stars < 2.0) return 'bg-emerald-400';
   if (stars < 2.7) return 'bg-sky-400';
   if (stars < 4.0) return 'bg-amber-300';
-  if (stars < 5.3) return 'bg-[#FF66AA]';
+  if (stars < 5.3) return 'bg-[var(--accent)]';
   if (stars < 6.5) return 'bg-purple-400';
   return 'bg-fuchsia-300';
 }

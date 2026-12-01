@@ -1,9 +1,100 @@
 @import "tailwindcss";
 
+/* Theme tokens. Every surface, text and accent colour in the UI resolves through
+   these, so switching a theme only swaps values here. */
+:root,
+:root[data-theme='pink'] {
+  --bg: #0e0c13;
+  --surface: #14101c;
+  --surface-2: #1a1426;
+  --surface-3: #221933;
+  --surface-active: #3d1e54;
+  --text: #e9e4f2;
+  --text-strong: #f4f1f8;
+  --text-muted: #a99fbc;
+  --text-subtle: #877c9b;
+  --accent: #ff66aa;
+  --accent-hover: #ff7cb7;
+  --accent-soft: #ff8ec0;
+}
+
+:root[data-theme='midnight'] {
+  --bg: #070b14;
+  --surface: #0d1421;
+  --surface-2: #121c2c;
+  --surface-3: #17263c;
+  --surface-active: #1e3552;
+  --text: #e6ecf7;
+  --text-strong: #f6f9ff;
+  --text-muted: #94a4bd;
+  --text-subtle: #6d7f9b;
+  --accent: #38bdf8;
+  --accent-hover: #5ccbfa;
+  --accent-soft: #7dd8fb;
+}
+
+:root[data-theme='emerald'] {
+  --bg: #07110f;
+  --surface: #0c1a17;
+  --surface-2: #11221e;
+  --surface-3: #17302a;
+  --surface-active: #1e4238;
+  --text: #e4f2ec;
+  --text-strong: #f3fbf7;
+  --text-muted: #90b4a7;
+  --text-subtle: #6c8b80;
+  --accent: #34d399;
+  --accent-hover: #4fe0aa;
+  --accent-soft: #7bebbf;
+}
+
+:root[data-theme='sunset'] {
+  --bg: #120b0b;
+  --surface: #1a1111;
+  --surface-2: #221616;
+  --surface-3: #2e1d19;
+  --surface-active: #40261f;
+  --text: #f6e9e4;
+  --text-strong: #fff7f3;
+  --text-muted: #b99e96;
+  --text-subtle: #8c746d;
+  --accent: #fb923c;
+  --accent-hover: #fda45b;
+  --accent-soft: #fdbb84;
+}
+
+/* Corner rounding. Every rounded-* utility resolves through Tailwind's
+   --radius-* variables, so the whole app can be re-shaped from this one block
+   without touching components.
+
+   "sharp" is the shipped look. The original, softer rounding is still one
+   attribute away: remove data-radius from <html> in index.html, or set it to
+   anything other than "sharp". Tweak the numbers below to taste. */
+:root[data-radius='sharp'] {
+  --radius-sm: 1px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 4px;
+  --radius-2xl: 6px;
+  --radius-3xl: 8px;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  /* Offscreen rows skip layout and paint; without it a select-all over a thousand
+   rows costs about half a second in the built app. */
+.library-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+
+body {
+    background-color: var(--bg);
+    color: var(--text);
   }
 
   h1, h2, h3, .font-display {

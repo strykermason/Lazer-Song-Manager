@@ -22,6 +22,14 @@ export interface RealmBeatmapSetInfo {
   difficultyList: RealmDifficultyInfo[];
   genre: string;
   coverUrl?: string;
+  /** Epoch ms of the newest LastPlayed across this set's difficulties, or null if never played. */
+  lastPlayed?: number | null;
+  /** osu! BeatmapSetOnlineStatus: -3 none, -2 graveyard, -1 wip, 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved. */
+  status?: number;
+  /** Longest difficulty in ms, when lazer has computed it. */
+  lengthMs?: number;
+  /** BPM of the first difficulty. */
+  bpm?: number;
   deletePending?: boolean;
 }
 
@@ -67,9 +75,20 @@ export async function readRealmBeatmapSets(realmPath: string): Promise<{
       const creator = firstMeta?.Author?.Username || undefined;
 
       let maxStar = 0;
-      const difficultyList: RealmDifficultyInfo[] = beatmaps.map((bm: any) => {
+      let lastPlayed: number | null = null;
+      let maxLengthMs = 0;
+      let primaryBpm: number | undefined;
+      const difficultyList: RealmDifficultyInfo[] = beatmaps.map((bm: any, diffIndex: number) => {
         const star = typeof bm.StarRating === 'number' && bm.StarRating > 0 ? Number(bm.StarRating.toFixed(2)) : undefined;
         if (star && star > maxStar) maxStar = star;
+        if (typeof bm.BPM === 'number' && bm.BPM > 0 && diffIndex === 0) primaryBpm = Math.round(bm.BPM);
+        if (typeof bm.Length === 'number' && bm.Length > maxLengthMs) maxLengthMs = Math.round(bm.Length);
+        if (bm.LastPlayed) {
+          const playedAt = new Date(bm.LastPlayed).getTime();
+          if (Number.isFinite(playedAt) && (lastPlayed === null || playedAt > lastPlayed)) {
+            lastPlayed = playedAt;
+          }
+        }
         return {
           name: bm.DifficultyName || 'Normal',
           creator: bm.Metadata?.Author?.Username || creator,
@@ -94,6 +113,10 @@ export async function readRealmBeatmapSets(realmPath: string): Promise<{
         difficultyList,
         genre: classifyGenreServer(tags),
         coverUrl: onlineId > 0 ? `https://assets.ppy.sh/beatmaps/${onlineId}/covers/card.jpg` : undefined,
+        lastPlayed,
+        status: typeof setObj.Status === 'number' ? setObj.Status : undefined,
+        lengthMs: maxLengthMs > 0 ? maxLengthMs : undefined,
+        bpm: primaryBpm,
         deletePending: Boolean(setObj.DeletePending),
       });
     }

@@ -68,7 +68,6 @@ interface LivePlayerProfile {
     s: number;
     a: number;
   };
-  ppProgression: number[];
   rankProgression: number[];
   activityBuckets: { label: string; count: number }[];
   topPlays: TopPlayEntry[];
@@ -131,7 +130,6 @@ const SAMPLE_PROFILE: LivePlayerProfile = {
   levelProgress: 42,
   trackedPlayCount: 200,
   grades: { ssh: 0, ss: 8, sh: 14, s: 72, a: 106 },
-  ppProgression: ACTUAL_BEST_PERFORMANCES.map((p) => p.pp),
   rankProgression: [340000, 325000, 312000, 298000, 289000, 281000, 276000, 272450],
   activityBuckets: [
     { label: '2023', count: 28 },
@@ -140,7 +138,7 @@ const SAMPLE_PROFILE: LivePlayerProfile = {
     { label: '2026', count: 26 },
   ],
   topPlays: ACTUAL_BEST_PERFORMANCES,
-  isSample: false,
+  isSample: true,
 };
 
 function getRankColor(rank: string): string {
@@ -151,7 +149,7 @@ function getRankColor(rank: string): string {
   if (upper === 'S') return 'text-amber-400';
   if (upper === 'A') return 'text-emerald-400';
   if (upper === 'B') return 'text-sky-400';
-  return 'text-[#FF8EC0]';
+  return 'text-[var(--accent-soft)]';
 }
 
 export default function ProfileStats({
@@ -184,7 +182,7 @@ export default function ProfileStats({
   });
   const [usernameInput, setUsernameInput] = useState<string>(defaultAccount?.username || '');
   const [activeMode, setActiveMode] = useState<OsuMode>(defaultAccount?.mode || 'osu!');
-  const [profile, setProfile] = useState<LivePlayerProfile | null>(() => SAMPLE_PROFILE);
+  const [profile, setProfile] = useState<LivePlayerProfile | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
@@ -281,7 +279,14 @@ export default function ProfileStats({
   const libraryStats = useMemo(() => {
     const totalSets = songs.length;
     const totalDiffs = songs.reduce((sum, s) => sum + s.difficulties, 0);
-    const avgStars = totalSets > 0 ? songs.reduce((sum, s) => sum + s.starRating, 0) / totalSets : 0;
+    // Estimated star ratings are heuristics: averaging them would present
+    // made-up difficulty as real, so the average and the spread ignore them.
+    const ratedSongs = songs.filter((s) => !s.starRatingEstimated);
+    const estimatedCount = totalSets - ratedSongs.length;
+    const avgStars =
+      ratedSongs.length > 0
+        ? ratedSongs.reduce((sum, s) => sum + s.starRating, 0) / ratedSongs.length
+        : 0;
 
     const genreList = GENRE_BUTTONS.filter(
       (g): g is Exclude<GenreCategory, 'All'> => g !== 'All'
@@ -292,10 +297,10 @@ export default function ProfileStats({
     });
 
     const tiers = [
-      { label: 'Normal / Hard (< 4.0★)', count: songs.filter((s) => s.starRating < 4.0).length, color: 'bg-sky-400' },
-      { label: 'Insane (4.0 – 5.29★)', count: songs.filter((s) => s.starRating >= 4.0 && s.starRating < 5.3).length, color: 'bg-[#FF66AA]' },
-      { label: 'Expert (5.3 – 6.49★)', count: songs.filter((s) => s.starRating >= 5.3 && s.starRating < 6.5).length, color: 'bg-purple-400' },
-      { label: 'Expert+ (6.5★+)', count: songs.filter((s) => s.starRating >= 6.5).length, color: 'bg-fuchsia-300' },
+      { label: 'Normal / Hard (< 4.0★)', count: ratedSongs.filter((s) => s.starRating < 4.0).length, color: 'bg-sky-400' },
+      { label: 'Insane (4.0 – 5.29★)', count: ratedSongs.filter((s) => s.starRating >= 4.0 && s.starRating < 5.3).length, color: 'bg-[var(--accent)]' },
+      { label: 'Expert (5.3 – 6.49★)', count: ratedSongs.filter((s) => s.starRating >= 5.3 && s.starRating < 6.5).length, color: 'bg-purple-400' },
+      { label: 'Expert+ (6.5★+)', count: ratedSongs.filter((s) => s.starRating >= 6.5).length, color: 'bg-fuchsia-300' },
     ];
 
     const artistCounts = new Map<string, number>();
@@ -306,15 +311,24 @@ export default function ProfileStats({
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5);
 
-    return { totalSets, totalDiffs, avgStars, genreList, tiers, topArtists };
+    return {
+      totalSets,
+      totalDiffs,
+      avgStars,
+      ratedCount: ratedSongs.length,
+      estimatedCount,
+      genreList,
+      tiers,
+      topArtists,
+    };
   }, [songs]);
 
-  // SVG Global Ranking curve over time (lower rank number is better)
+  // SVG Global Ranking curve over time (lower rank number is better). No fallback
+  // series, and a single point is not a curve: fewer than two points shows the
+  // empty state instead of a lone dot.
   const rankSvgData = useMemo(() => {
-    const values =
-      profile && profile.rankProgression && profile.rankProgression.length > 0
-        ? profile.rankProgression
-        : [21500, 19800, 18400, 17200, 16500, 15900, 15400, 14900, 14820];
+    const values = profile?.rankProgression ?? [];
+    if (values.length < 2) return null;
     const min = Math.min(...values);
     const max = Math.max(...values);
     const span = Math.max(1, max - min);
@@ -344,7 +358,7 @@ export default function ProfileStats({
   return (
     <div className="flex-1 min-w-0 flex flex-col p-6 gap-6 max-w-[1440px] w-full mx-auto">
       {/* Always-Available osu! Username Search Header */}
-      <section className="relative overflow-hidden rounded-xl border border-white/[0.09] bg-[#14101C] p-5">
+      <section className="relative overflow-hidden rounded-xl border border-white/[0.09] bg-[var(--surface)] p-5">
         <img
           src={GENRE_COVERS.Anime}
           alt=""
@@ -354,19 +368,19 @@ export default function ProfileStats({
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0E0C13]/95 via-[#151021]/90 to-[#221436]/80 pointer-events-none"
+          className="absolute inset-0 bg-gradient-to-r from-[var(--bg)]/95 via-[var(--surface-2)]/90 to-[#221436]/80 pointer-events-none"
         />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-[#271B3B] border border-[#FF66AA]/35 flex items-center justify-center shrink-0">
-              <User className="w-5 h-5 text-[#FF66AA]" aria-hidden="true" />
+            <div className="w-11 h-11 rounded-xl bg-[var(--surface-3)] border border-[var(--accent)]/35 flex items-center justify-center shrink-0">
+              <User className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
             </div>
             <div>
               <h1 className="font-display text-lg font-bold text-white">
                 osu! Player Profile Lookup
               </h1>
-              <p className="text-xs text-[#B8AECB]">
+              <p className="text-xs text-[var(--text-muted)]">
                 Type any osu! username to view live rank, PP, accuracy, playtime, and top plays — no login required.
               </p>
             </div>
@@ -374,21 +388,21 @@ export default function ProfileStats({
 
           <form onSubmit={handleSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full lg:w-auto lg:min-w-[440px]">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#8E82A4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+              <Search className="w-4 h-4 text-[var(--text-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
               <input
                 type="text"
                 value={usernameInput}
                 onChange={(e) => setUsernameInput(e.target.value)}
                 placeholder="Type your osu! username (e.g. peppy)..."
                 aria-label="osu! username"
-                className="w-full pl-9 pr-8 py-2.5 rounded-lg bg-[#0F0B17]/95 border border-white/[0.12] text-sm text-white placeholder:text-[#7E7394] focus:outline-none focus:border-[#FF66AA]"
+                className="w-full pl-9 pr-8 py-2.5 rounded-lg bg-[#0F0B17]/95 border border-white/[0.12] text-sm text-white placeholder:text-[#7E7394] focus:outline-none focus:border-[var(--accent)]"
               />
               {usernameInput && (
                 <button
                   type="button"
                   onClick={() => setUsernameInput('')}
                   aria-label="Clear username input"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E82A4] hover:text-white"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-subtle)] hover:text-white"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -397,7 +411,7 @@ export default function ProfileStats({
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold bg-[#FF66AA] hover:bg-[#FF7CB7] disabled:opacity-60 text-[#0E0C13] whitespace-nowrap transition-colors"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-[var(--bg)] whitespace-nowrap transition-colors"
             >
               {isLoading ? (
                 <>
@@ -415,7 +429,7 @@ export default function ProfileStats({
         <div className="relative z-10 mt-3.5 pt-3 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {defaultAccount ? (
-              <div className="inline-flex items-center rounded-md overflow-hidden border border-[#FF66AA]/45 bg-[#2B173D]">
+              <div className="inline-flex items-center rounded-md overflow-hidden border border-[var(--accent)]/45 bg-[var(--surface-3)]">
                 <button
                   type="button"
                   onClick={() => {
@@ -426,7 +440,7 @@ export default function ProfileStats({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-white hover:bg-[#3A1E52] font-medium transition-colors"
                   title="Load your default account"
                 >
-                  <Pin className="w-3 h-3 text-[#FF66AA]" aria-hidden="true" />
+                  <Pin className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                   My Default: {defaultAccount.username}
                 </button>
                 <button
@@ -434,18 +448,18 @@ export default function ProfileStats({
                   onClick={() => saveDefaultAccount(null)}
                   aria-label="Remove default account"
                   title="Remove default account"
-                  className="px-1.5 py-1 text-[#C8B9DF] hover:text-white hover:bg-white/[0.08] border-l border-[#FF66AA]/25 transition-colors"
+                  className="px-1.5 py-1 text-[#C8B9DF] hover:text-white hover:bg-white/[0.08] border-l border-[var(--accent)]/25 transition-colors"
                 >
                   <X className="w-3 h-3" />
                 </button>
               </div>
             ) : (
-              <span className="text-[#9B90B0]">
-                Tip: Look up your name, then click <strong className="text-[#E4DDF0]">Set as Default</strong> to load your account automatically.
+              <span className="text-[var(--text-muted)]">
+                Tip: Look up your name, then click <strong className="text-[var(--text-muted)]">Set as Default</strong> to load your account automatically.
               </span>
             )}
 
-            <span className="text-[#8E82A4] pl-1">Quick lookup:</span>
+            <span className="text-[var(--text-subtle)] pl-1">Quick lookup:</span>
             {QUICK_USERNAMES.map((name) => (
               <button
                 key={name}
@@ -454,7 +468,7 @@ export default function ProfileStats({
                   setUsernameInput(name);
                   lookupProfile(name, activeMode);
                 }}
-                className="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[#E4DDF0] hover:text-white transition-colors"
+                className="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[var(--text-muted)] hover:text-white transition-colors"
               >
                 {name}
               </button>
@@ -468,7 +482,7 @@ export default function ProfileStats({
                 setErrorMessage(null);
                 setProfile(SAMPLE_PROFILE);
               }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#FF8EC0] hover:text-[#FFADD2] transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-soft)] hover:text-[#FFADD2] transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
               Preview Sample Profile
@@ -496,8 +510,8 @@ export default function ProfileStats({
 
       {/* Loaded Player Profile Card */}
       {isLoading && !profile && (
-        <section className="rounded-xl border border-white/[0.08] bg-[#14101C] p-8 flex items-center justify-center gap-3 text-sm text-[#CFC6E0]">
-          <Loader2 className="w-5 h-5 text-[#FF66AA] animate-spin" aria-hidden="true" />
+        <section className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-8 flex items-center justify-center gap-3 text-sm text-[var(--text-muted)]">
+          <Loader2 className="w-5 h-5 text-[var(--accent)] animate-spin" aria-hidden="true" />
           <span>Fetching live osu! profile stats for {usernameInput || defaultAccount?.username}...</span>
         </section>
       )}
@@ -505,7 +519,7 @@ export default function ProfileStats({
       {profile && (
         <section className="space-y-4">
           {/* osu!lazer Profile Banner */}
-          <div className="relative overflow-hidden rounded-xl border border-white/[0.09] bg-[#14101C]">
+          <div className="relative overflow-hidden rounded-xl border border-white/[0.09] bg-[var(--surface)]">
             <img
               src={GENRE_COVERS.Electronic}
               alt=""
@@ -515,7 +529,7 @@ export default function ProfileStats({
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-[#120E1A] via-[#151021]/82 to-[#19122A]/55 pointer-events-none"
+              className="absolute inset-0 bg-gradient-to-t from-[#120E1A] via-[var(--surface-2)]/82 to-[#19122A]/55 pointer-events-none"
             />
 
             <div className="relative z-10 p-6 flex flex-col gap-6">
@@ -532,14 +546,14 @@ export default function ProfileStats({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <span className="font-display text-2xl font-bold text-[#FF8EC0]">
+                      <span className="font-display text-2xl font-bold text-[var(--accent-soft)]">
                         {profile.username.slice(0, 2).toUpperCase()}
                       </span>
                     )}
                   </div>
 
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#CFC6E0]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
                       {profile.flagUrl && (
                         <img
                           src={profile.flagUrl}
@@ -553,7 +567,7 @@ export default function ProfileStats({
                       {profile.isSample && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="text-[#FF8EC0] font-medium">Sample Preview</span>
+                          <span className="text-[var(--accent-soft)] font-medium">Sample Preview</span>
                         </>
                       )}
                     </div>
@@ -570,8 +584,8 @@ export default function ProfileStats({
                           onClick={() => handleModeChange(m.id)}
                           className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                             activeMode === m.id
-                              ? 'bg-[#FF66AA] text-[#0E0C13] font-semibold'
-                              : 'bg-white/[0.06] text-[#CFC6E0] hover:bg-white/[0.12] hover:text-white'
+                              ? 'bg-[var(--accent)] text-[var(--bg)] font-semibold'
+                              : 'bg-white/[0.06] text-[var(--text-muted)] hover:bg-white/[0.12] hover:text-white'
                           }`}
                         >
                           {m.label}
@@ -595,12 +609,12 @@ export default function ProfileStats({
                             onClick={handleToggleDefault}
                             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border ${
                               isExactDefault
-                                ? 'bg-[#3D1E54] border-[#FF66AA]/60 text-white hover:bg-[#4A2466]'
-                                : 'bg-[#FF66AA] border-[#FF66AA] text-[#0E0C13] hover:bg-[#FF7CB7]'
+                                ? 'bg-[var(--surface-active)] border-[var(--accent)]/60 text-white hover:bg-[#4A2466]'
+                                : 'bg-[var(--accent)] border-[var(--accent)] text-[var(--bg)] hover:bg-[var(--accent-hover)]'
                             }`}
                           >
                             <Pin
-                              className={`w-3.5 h-3.5 ${isExactDefault ? 'text-[#FF66AA]' : ''}`}
+                              className={`w-3.5 h-3.5 ${isExactDefault ? 'text-[var(--accent)]' : ''}`}
                               aria-hidden="true"
                             />
                             {isExactDefault
@@ -618,7 +632,7 @@ export default function ProfileStats({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap bg-[#231935]/90 hover:bg-[#31234A] border border-white/[0.12] text-white transition-colors"
                       >
                         osu.ppy.sh
-                        <ExternalLink className="w-3.5 h-3.5 text-[#FF66AA]" aria-hidden="true" />
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                       </a>
                       <button
                         type="button"
@@ -634,7 +648,7 @@ export default function ProfileStats({
                   <button
                     type="button"
                     onClick={handleClearView}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap text-[#C8C0D8] hover:text-white hover:bg-white/[0.08] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap text-[var(--text-muted)] hover:text-white hover:bg-white/[0.08] transition-colors"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                     Close
@@ -643,7 +657,7 @@ export default function ProfileStats({
               </div>
 
               {profile.notes?.modeStatsNote && (
-                <p className="text-xs text-[#CFC6E0]/90 bg-white/[0.04] border border-white/[0.06] rounded-lg px-3 py-2">
+                <p className="text-xs text-[var(--text-muted)]/90 bg-white/[0.04] border border-white/[0.06] rounded-lg px-3 py-2">
                   {profile.notes.modeStatsNote}
                 </p>
               )}
@@ -651,28 +665,28 @@ export default function ProfileStats({
               {/* Primary 4-Column Stat Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-white/[0.08]">
                 <div className="space-y-1">
-                  <span className="text-xs text-[#A99FBC]">Global Ranking</span>
+                  <span className="text-xs text-[var(--text-muted)]">Global Ranking</span>
                   <div className="font-mono tabular-nums text-2xl font-bold text-white">
                     {profile.globalRank !== null ? `#${profile.globalRank.toLocaleString()}` : 'Unranked'}
                   </div>
-                  <div className="font-mono tabular-nums text-xs text-[#FF8EC0]">
+                  <div className="font-mono tabular-nums text-xs text-[var(--accent-soft)]">
                     {profile.countryRank !== null ? `Country #${profile.countryRank.toLocaleString()}` : 'Country rank —'}
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-xs text-[#A99FBC]">Performance</span>
+                  <span className="text-xs text-[var(--text-muted)]">Performance</span>
                   <div className="font-mono tabular-nums text-2xl font-bold text-white">
                     {profile.pp !== null ? `${profile.pp.toLocaleString()} pp` : '—'}
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-[#CFC6E0]">
+                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                     <span className="font-mono tabular-nums">
                       {profile.level !== null ? `Lv. ${profile.level}` : 'Lv. —'}
                     </span>
                     {profile.levelProgress !== null && (
                       <div className="flex-1 max-w-[110px] h-1.5 rounded-full bg-white/10 overflow-hidden">
                         <div
-                          className="h-full bg-[#FF66AA]"
+                          className="h-full bg-[var(--accent)]"
                           style={{ width: `${Math.min(100, Math.max(0, profile.levelProgress))}%` }}
                         />
                       </div>
@@ -681,22 +695,22 @@ export default function ProfileStats({
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-xs text-[#A99FBC]">Hit Accuracy</span>
+                  <span className="text-xs text-[var(--text-muted)]">Hit Accuracy</span>
                   <div className="font-mono tabular-nums text-2xl font-bold text-white">
                     {profile.accuracy !== null ? `${profile.accuracy.toFixed(2)}%` : '—'}
                   </div>
-                  <div className="font-mono tabular-nums text-xs text-[#CFC6E0] inline-flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-[#FF66AA]" aria-hidden="true" />
+                  <div className="font-mono tabular-nums text-xs text-[var(--text-muted)] inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                     {profile.playTimeHours !== null ? `${profile.playTimeHours.toLocaleString()} hrs played` : '— hrs played'}
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-xs text-[#A99FBC]">Play Count</span>
+                  <span className="text-xs text-[var(--text-muted)]">Play Count</span>
                   <div className="font-mono tabular-nums text-2xl font-bold text-white">
                     {profile.playCount !== null ? profile.playCount.toLocaleString() : '—'}
                   </div>
-                  <div className="font-mono tabular-nums text-xs text-[#CFC6E0]">
+                  <div className="font-mono tabular-nums text-xs text-[var(--text-muted)]">
                     {profile.trackedPlayCount > 0
                       ? `${profile.trackedPlayCount} tracked best plays`
                       : 'No tracked hiscores yet'}
@@ -709,16 +723,16 @@ export default function ProfileStats({
           {/* Top Plays PP Curve & Tracked Grades */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Global Ranking Progression Curve */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 flex flex-col justify-between gap-4">
+            <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-5 flex flex-col justify-between gap-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                  <Trophy className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
                   <h3 className="font-display text-sm font-semibold text-white">
                     Global Ranking Curve ({activeMode})
                   </h3>
                 </div>
                 {rankSvgData && (
-                  <span className="font-mono tabular-nums text-xs text-[#A99FBC]">
+                  <span className="font-mono tabular-nums text-xs text-[var(--text-muted)]">
                     Peak #{rankSvgData.min.toLocaleString()} · Current #{rankSvgData.points[rankSvgData.points.length - 1]?.val.toLocaleString()}
                   </span>
                 )}
@@ -734,15 +748,15 @@ export default function ProfileStats({
                   >
                     <defs>
                       <linearGradient id="rankCurveFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#FF66AA" stopOpacity="0.35" />
-                        <stop offset="100%" stopColor="#FF66AA" stopOpacity="0" />
+                        <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.35" />
+                        <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
                       </linearGradient>
                     </defs>
                     <path d={rankSvgData.areaPath} fill="url(#rankCurveFill)" />
                     <path
                       d={rankSvgData.linePath}
                       fill="none"
-                      stroke="#FF66AA"
+                      stroke="var(--accent)"
                       strokeWidth="2.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -753,24 +767,28 @@ export default function ProfileStats({
                         cx={pt.x}
                         cy={pt.y}
                         r={i === rankSvgData.points.length - 1 ? 4 : 2.2}
-                        fill={i === rankSvgData.points.length - 1 ? '#FFFFFF' : '#FF66AA'}
+                        fill={i === rankSvgData.points.length - 1 ? '#FFFFFF' : 'var(--accent)'}
                       />
                     ))}
                   </svg>
                 </div>
-              ) : null}
+              ) : (
+                <div className="h-28 flex items-center justify-center rounded-lg border border-dashed border-white/[0.12] px-4 text-center text-xs text-[var(--text-muted)]">
+                  No global rank history available to plot.
+                </div>
+              )}
             </div>
 
             {/* Tracked Grades & Score Timeline */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 flex flex-col justify-between gap-4">
+            <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-5 flex flex-col justify-between gap-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#FF66AA]" aria-hidden="true" />
+                  <Award className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
                   <h3 className="font-display text-sm font-semibold text-white">
                     Tracked Grades & Play Years
                   </h3>
                 </div>
-                <span className="text-xs text-[#9B90B0]">
+                <span className="text-xs text-[var(--text-muted)]">
                   {profile.trackedPlayCount} unique maps
                 </span>
               </div>
@@ -802,23 +820,23 @@ export default function ProfileStats({
                       const heightPct = Math.max(12, Math.round((m.count / maxBucket) * 100));
                       return (
                         <div key={m.label} className="flex flex-col items-center gap-1 h-full justify-end">
-                          <span className="font-mono tabular-nums text-[10px] text-[#9B90B0]">
+                          <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
                             {m.count}
                           </span>
                           <div className="w-full max-w-[28px] flex-1 flex items-end">
                             <div
                               style={{ height: `${heightPct}%` }}
-                              className="w-full rounded-t bg-gradient-to-t from-[#58237A] to-[#FF66AA]"
+                              className="w-full rounded-t bg-gradient-to-t from-[#58237A] to-[var(--accent)]"
                             />
                           </div>
-                          <span className="font-mono text-[11px] text-[#B8AECB]">{m.label}</span>
+                          <span className="font-mono text-[11px] text-[var(--text-muted)]">{m.label}</span>
                         </div>
                       );
                     });
                   })()}
                 </div>
               ) : (
-                <p className="text-xs text-[#9B90B0]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Score timeline unavailable for this player/mode.
                 </p>
               )}
@@ -826,10 +844,10 @@ export default function ProfileStats({
           </div>
 
           {/* Best Performance Header & Cards (osu!lazer Authentic) */}
-          <div className="rounded-xl border border-white/[0.08] bg-[#14101C] overflow-hidden">
+          <div className="rounded-xl border border-white/[0.08] bg-[var(--surface)] overflow-hidden">
             <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-1.5 h-4.5 rounded-full bg-[#FF66AA]" />
+                <div className="w-1.5 h-4.5 rounded-full bg-[var(--accent)]" />
                 <h3 className="font-display text-base font-bold text-white tracking-wide">
                   Best Performance
                 </h3>
@@ -837,13 +855,13 @@ export default function ProfileStats({
                   {profile.trackedPlayCount || 200}
                 </span>
               </div>
-              <span className="font-mono tabular-nums text-xs text-[#9B90B0]">
+              <span className="font-mono tabular-nums text-xs text-[var(--text-muted)]">
                 {profile.topPlays.length} shown
               </span>
             </div>
 
             {profile.topPlays.length === 0 ? (
-              <div className="px-5 py-6 text-xs text-[#9B90B0]">
+              <div className="px-5 py-6 text-xs text-[var(--text-muted)]">
                 No top plays tracked for {profile.username} in {activeMode} yet.
               </div>
             ) : (
@@ -864,7 +882,7 @@ export default function ProfileStats({
                           play.rank === 'S' || play.rank === 'SH' || play.rank === 'SSH'
                             ? 'bg-[#1CA7C0] text-white'
                             : play.rank === 'SS'
-                              ? 'bg-amber-400 text-[#0E0C13]'
+                              ? 'bg-amber-400 text-[var(--bg)]'
                               : play.rank === 'A'
                                 ? 'bg-[#76AE1E] text-white'
                                 : 'bg-sky-500 text-white'
@@ -874,14 +892,14 @@ export default function ProfileStats({
                       </div>
 
                       <div className="min-w-0 space-y-0.5">
-                        <div className="text-sm font-semibold text-white truncate group-hover:text-[#FF8EC0] transition-colors">
+                        <div className="text-sm font-semibold text-white truncate group-hover:text-[var(--accent-soft)] transition-colors">
                           {play.title} <span className="text-[#C5BACE] font-normal">by {play.artist}</span>
                         </div>
                         <div className="flex items-center gap-2 text-xs truncate">
                           <span className="font-semibold text-[#FFA834] truncate">
                             {play.difficulty}
                           </span>
-                          <span className="text-[#8D82A2] shrink-0 font-mono">
+                          <span className="text-[var(--text-subtle)] shrink-0 font-mono">
                             {play.scoreTime}
                           </span>
                         </div>
@@ -931,7 +949,7 @@ export default function ProfileStats({
                           )}
                           <span className="text-white">{play.pp}pp</span>
                         </div>
-                        <div className="text-[11px] font-mono text-[#8D82A2]">
+                        <div className="text-[11px] font-mono text-[var(--text-subtle)]">
                           weighted {play.weightPercent !== undefined ? `${play.weightPercent}%` : `${Math.max(50, Math.round(100 * Math.pow(0.95, idx)))}%`}
                         </div>
                       </div>
@@ -942,7 +960,7 @@ export default function ProfileStats({
                       </div>
 
                       {/* Three-dots icon */}
-                      <div className="text-[#8D82A2] group-hover:text-white transition-colors">
+                      <div className="text-[var(--text-subtle)] group-hover:text-white transition-colors">
                         <MoreVertical className="w-4 h-4" aria-hidden="true" />
                       </div>
                     </div>
@@ -955,15 +973,15 @@ export default function ProfileStats({
       )}
 
       {/* Live Local Library Analytics Section */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#14101C] p-5 space-y-5">
+      <section className="rounded-xl border border-white/[0.08] bg-[var(--surface)] p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
           <div className="flex items-center gap-2.5">
-            <BarChart3 className="w-5 h-5 text-[#FF66AA]" aria-hidden="true" />
+            <BarChart3 className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
             <div>
               <h2 className="font-display text-base font-bold text-white">
                 Local Beatmap Library Breakdown
               </h2>
-              <p className="text-xs text-[#9B90B0]">
+              <p className="text-xs text-[var(--text-muted)]">
                 Live statistics computed from the beatmaps currently loaded in My Library.
               </p>
             </div>
@@ -974,7 +992,7 @@ export default function ProfileStats({
               <button
                 type="button"
                 onClick={onLoadSampleLibrary}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#FF66AA] hover:bg-[#FF7CB7] text-[#0E0C13] whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg)] whitespace-nowrap transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 Load Sample Library
@@ -982,7 +1000,7 @@ export default function ProfileStats({
               <button
                 type="button"
                 onClick={() => onSwitchTab('downloader')}
-                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#221933] hover:bg-[#2E2145] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
+                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
               >
                 Browse Beatmap Listing
               </button>
@@ -993,48 +1011,57 @@ export default function ProfileStats({
         {/* 4 Summary Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="space-y-1">
-            <span className="text-xs text-[#9B90B0]">Beatmap Sets</span>
+            <span className="text-xs text-[var(--text-muted)]">Beatmap Sets</span>
             <div className="font-mono tabular-nums text-2xl font-bold text-white">
               {libraryStats.totalSets}
             </div>
           </div>
           <div className="space-y-1">
-            <span className="text-xs text-[#9B90B0]">Total Difficulties</span>
+            <span className="text-xs text-[var(--text-muted)]">Total Difficulties</span>
             <div className="font-mono tabular-nums text-2xl font-bold text-white">
               {libraryStats.totalDiffs}
             </div>
           </div>
           <div className="space-y-1">
-            <span className="text-xs text-[#9B90B0]">Average Star Rating</span>
-            <div className="font-mono tabular-nums text-2xl font-bold text-[#FF8EC0]">
-              {libraryStats.totalSets > 0 ? `★ ${libraryStats.avgStars.toFixed(2)}` : '—'}
+            <span className="text-xs text-[var(--text-muted)]">Average Star Rating</span>
+            <div className="font-mono tabular-nums text-2xl font-bold text-[var(--accent-soft)]">
+              {libraryStats.ratedCount > 0 ? `★ ${libraryStats.avgStars.toFixed(2)}` : '—'}
             </div>
+
           </div>
           <div className="space-y-1">
-            <span className="text-xs text-[#9B90B0]">Cleaned This Session</span>
+            <span className="text-xs text-[var(--text-muted)]">Cleaned This Session</span>
             <div className="font-mono tabular-nums text-2xl font-bold text-white">
               {deletedCount}
             </div>
           </div>
         </div>
 
+        {libraryStats.estimatedCount > 0 && (
+          <p className="text-[11px] leading-snug text-[var(--text-subtle)]">
+            {libraryStats.estimatedCount === 1
+              ? 'The star average and spread exclude 1 set with an estimated rating.'
+              : `The star average and spread exclude ${libraryStats.estimatedCount} sets with estimated ratings.`}
+          </p>
+        )}
+
         {libraryStats.totalSets > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-3 border-t border-white/[0.08]">
             {/* Genre Distribution */}
             <div className="space-y-2.5">
-              <h3 className="text-xs font-semibold text-[#CFC6E0]">Genre Distribution</h3>
+              <h3 className="text-xs font-semibold text-[var(--text-muted)]">Genre Distribution</h3>
               <div className="space-y-2">
                 {libraryStats.genreList.map((g) => (
                   <div key={g.genre} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#E9E4F2]">{g.genre}</span>
-                      <span className="font-mono tabular-nums text-[#A99FBC]">
+                      <span className="text-[var(--text)]">{g.genre}</span>
+                      <span className="font-mono tabular-nums text-[var(--text-muted)]">
                         {g.count} ({Math.round(g.pct)}%)
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                       <div
-                        className="h-full bg-[#FF66AA]"
+                        className="h-full bg-[var(--accent)]"
                         style={{ width: `${g.pct}%` }}
                       />
                     </div>
@@ -1045,15 +1072,16 @@ export default function ProfileStats({
 
             {/* Difficulty Tiers */}
             <div className="space-y-2.5">
-              <h3 className="text-xs font-semibold text-[#CFC6E0]">Star Rating Spread</h3>
+              <h3 className="text-xs font-semibold text-[var(--text-muted)]">Star Rating Spread</h3>
+
               <div className="space-y-2">
                 {libraryStats.tiers.map((tier) => {
-                  const pct = (tier.count / libraryStats.totalSets) * 100;
+                  const pct = (tier.count / Math.max(1, libraryStats.ratedCount)) * 100;
                   return (
                     <div key={tier.label} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-[#E9E4F2]">{tier.label}</span>
-                        <span className="font-mono tabular-nums text-[#A99FBC]">{tier.count}</span>
+                        <span className="text-[var(--text)]">{tier.label}</span>
+                        <span className="font-mono tabular-nums text-[var(--text-muted)]">{tier.count}</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                         <div
@@ -1069,15 +1097,15 @@ export default function ProfileStats({
 
             {/* Top Artists */}
             <div className="space-y-2.5">
-              <h3 className="text-xs font-semibold text-[#CFC6E0]">Most Collected Artists</h3>
+              <h3 className="text-xs font-semibold text-[var(--text-muted)]">Most Collected Artists</h3>
               <div className="divide-y divide-white/[0.06]">
                 {libraryStats.topArtists.map(([artist, count]) => (
                   <div key={artist} className="py-2 flex items-center justify-between text-xs">
-                    <span className="text-[#E9E4F2] truncate inline-flex items-center gap-2">
-                      <Music className="w-3.5 h-3.5 text-[#FF66AA] shrink-0" aria-hidden="true" />
+                    <span className="text-[var(--text)] truncate inline-flex items-center gap-2">
+                      <Music className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
                       {artist}
                     </span>
-                    <span className="font-mono tabular-nums text-[#A99FBC] shrink-0">
+                    <span className="font-mono tabular-nums text-[var(--text-muted)] shrink-0">
                       {count} {count === 1 ? 'set' : 'sets'}
                     </span>
                   </div>

@@ -21,17 +21,17 @@ const USER_AGENT = 'LazerSongManager/1.0 (+https://github.com/lazer-song-manager
 
 type OsuModeName = 'osu!' | 'taiko' | 'catch' | 'mania';
 
-const MODE_MAP: Record<string, { index: number; name: OsuModeName }> = {
-  '0': { index: 0, name: 'osu!' },
-  osu: { index: 0, name: 'osu!' },
-  'osu!': { index: 0, name: 'osu!' },
-  '1': { index: 1, name: 'taiko' },
-  taiko: { index: 1, name: 'taiko' },
-  '2': { index: 2, name: 'catch' },
-  catch: { index: 2, name: 'catch' },
-  fruits: { index: 2, name: 'catch' },
-  '3': { index: 3, name: 'mania' },
-  mania: { index: 3, name: 'mania' },
+const MODE_MAP: Record<string, { index: number; name: OsuModeName; osuPath: string }> = {
+  '0': { index: 0, name: 'osu!', osuPath: 'osu' },
+  osu: { index: 0, name: 'osu!', osuPath: 'osu' },
+  'osu!': { index: 0, name: 'osu!', osuPath: 'osu' },
+  '1': { index: 1, name: 'taiko', osuPath: 'taiko' },
+  taiko: { index: 1, name: 'taiko', osuPath: 'taiko' },
+  '2': { index: 2, name: 'catch', osuPath: 'fruits' },
+  catch: { index: 2, name: 'catch', osuPath: 'fruits' },
+  fruits: { index: 2, name: 'catch', osuPath: 'fruits' },
+  '3': { index: 3, name: 'mania', osuPath: 'mania' },
+  mania: { index: 3, name: 'mania', osuPath: 'mania' },
 };
 
 interface CachedBeatmapMeta {
@@ -240,6 +240,8 @@ interface ServerBeatmapSet {
   artist: string;
   creator?: string;
   starRating: number;
+  /** True when starRating is a heuristic; set by the plain-text realm fallback parser. */
+  starRatingEstimated?: boolean;
   tags: string;
   difficulties: number;
   difficultyList?: ServerBeatmapDifficulty[];
@@ -518,6 +520,7 @@ function parseServerRealmFile(realmPath: string): {
       artist: bucket.artist,
       creator: creatorLabel,
       starRating: pseudoStars,
+      starRatingEstimated: true,
       tags: bucket.tags || `${bucket.artist.toLowerCase()} osu beatmap`,
       difficulties: difficultyList.length,
       difficultyList,
@@ -683,8 +686,16 @@ export async function handleAutoPullLocalOsu(customPath?: string) {
   for (const dir of checkedPaths) {
     const realmPath = path.join(dir, 'client.realm');
     if (fs.existsSync(realmPath)) {
+      approveRealmDirectory(dir);
+      // osuRunning means the process. A lock left behind by a force-closed client
+      // is reported as stale instead of pretending osu!lazer is open.
       const lockExists = fs.existsSync(path.join(dir, 'client.realm.lock'));
-      const osuRunning = proc.running || lockExists;
+      const osuRunning = proc.running;
+      const statusPrefix = osuRunning
+        ? 'osu!lazer detected open · '
+        : lockExists
+          ? 'client.realm.lock is stale · '
+          : '';
       const nativeRealm = await readRealmBeatmapSets(realmPath);
       const parsed = nativeRealm
         ? {
@@ -711,7 +722,7 @@ export async function handleAutoPullLocalOsu(customPath?: string) {
           osuRunning,
           note:
             parsed.songs.length > 0
-              ? `${osuRunning ? 'osu!lazer detected open · ' : ''}Auto-pulled ${parsed.songs.length} beatmap sets from ${realmPath}.`
+              ? `${statusPrefix}Auto-pulled ${parsed.songs.length} beatmap sets from ${realmPath}.`
               : `Found ${realmPath} on disk, but no uncompressed .osu entries were extracted.`,
         },
       };
@@ -728,6 +739,157 @@ export async function handleAutoPullLocalOsu(customPath?: string) {
 
 export { parseServerRealmFile };
 
+// --- Realm write-target allowlist ---
+// Writes are only permitted inside a directory this process actually loaded a
+// library from (see approveRealmDirectory in handleAutoPullLocalOsu). This keeps
+// the HTTP API from being usable to rewrite arbitrary files on disk.
+const approvedRealmDirectories = new Set<string>();
+
+function normalizeDirectoryKey(realDir: string): string {
+  return process.platform === 'win32' ? realDir.toLowerCase() : realDir;
+}
+
+function approveRealmDirectory(dir: string): void {
+  try {
+    approvedRealmDirectories.add(normalizeDirectoryKey(fs.realpathSync(dir)));
+  } catch {
+    // Directory does not exist, so there is nothing to approve.
+  }
+}
+
+function resolveWritableRealmPath(
+  rawPath: unknown
+): { realmPath: string } | { error: string } {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    return { error: 'realmPath is required.' };
+  }
+  const requested = rawPath.trim();
+  if (!path.isAbsolute(requested)) {
+    return { error: 'realmPath must be an absolute path to an osu!lazer client.realm file.' };
+  }
+
+  let realPath: string;
+  try {
+    realPath = fs.realpathSync(requested);
+  } catch {
+    return { error: 'client.realm not found at the requested path.' };
+  }
+
+  if (path.basename(realPath).toLowerCase() !== 'client.realm') {
+    return { error: 'Only osu!lazer client.realm files can be modified.' };
+  }
+
+  if (!approvedRealmDirectories.has(normalizeDirectoryKey(path.dirname(realPath)))) {
+    return {
+      error:
+        'That folder is not a recognized osu!lazer data directory. Run Auto-Pull for this folder before editing it.',
+    };
+  }
+
+  return { realmPath: realPath };
+}
+
+// --- Pre-write safety ---
+// osu!lazer keeps client.realm open while it runs, so writing then risks
+// corrupting the library. The process is the authority on whether it is open; a
+// lock file with no process is a leftover, and says so. Refuse unless it is
+// closed, and copy the realm to client.realm.bak before anything is modified.
+async function prepareRealmWrite(realmPath: string): Promise<{ error: string } | null> {
+  const proc = await detectRunningOsuProcess();
+  if (proc.running) {
+    return { error: 'osu!lazer is running. Close it before changing client.realm.' };
+  }
+
+  if (fs.existsSync(`${realmPath}.lock`)) {
+    return {
+      error:
+        'client.realm.lock is stale: osu!lazer is not running, so nothing is holding it. Delete client.realm.lock (left behind when osu!lazer crashes or is force-closed) and try again.',
+    };
+  }
+
+  try {
+    fs.copyFileSync(realmPath, `${realmPath}.bak`);
+  } catch (err: any) {
+    return {
+      error: `Could not back up client.realm, so nothing was changed: ${err?.message || 'unknown error'}`,
+    };
+  }
+
+  // A dated snapshot per write: .bak is overwritten every time, so without this
+  // an older state could never be restored. Best-effort, the .bak above is the
+  // hard guard.
+  try {
+    createRealmSnapshot(realmPath);
+  } catch {
+    // Snapshot history is a convenience; the write is still safe without it.
+  }
+
+  return null;
+}
+
+// --- Realm backup history ---
+// Snapshots live next to client.realm as client.realm.lsm-backup-<timestamp>.
+const REALM_SNAPSHOT_PREFIX = 'client.realm.lsm-backup-';
+const REALM_SNAPSHOT_LIMIT = 10;
+
+function createRealmSnapshot(realmPath: string): string {
+  const dir = path.dirname(realmPath);
+  const name = `${REALM_SNAPSHOT_PREFIX}${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  fs.copyFileSync(realmPath, path.join(dir, name));
+  for (const stale of listRealmSnapshots(realmPath).slice(REALM_SNAPSHOT_LIMIT)) {
+    try {
+      fs.unlinkSync(path.join(dir, stale.name));
+    } catch {
+      // A file we cannot delete does not block the new snapshot.
+    }
+  }
+  return name;
+}
+
+function listRealmSnapshots(
+  realmPath: string
+): { name: string; sizeBytes: number; createdAtMs: number }[] {
+  const dir = path.dirname(realmPath);
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith(REALM_SNAPSHOT_PREFIX))
+      .map((name) => {
+        const stat = fs.statSync(path.join(dir, name));
+        return { name, sizeBytes: stat.size, createdAtMs: stat.mtimeMs };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch {
+    return [];
+  }
+}
+
+// The one way a route may reach a realm write, so neither route can skip the
+// path allowlist or the closed-client/backup guard.
+async function beginRealmWrite(
+  rawPath: unknown
+): Promise<{ realmPath: string } | { status: number; error: string }> {
+  const resolved = resolveWritableRealmPath(rawPath);
+  if ('error' in resolved) {
+    return { status: 400, error: resolved.error };
+  }
+  const blocked = await prepareRealmWrite(resolved.realmPath);
+  if (blocked) {
+    return { status: 409, error: blocked.error };
+  }
+  return { realmPath: resolved.realmPath };
+}
+
+// --- Loopback-only request guard ---
+// Blocks LAN clients and DNS-rebinding pages (which arrive with a foreign Host
+// header) from reaching the filesystem API. Localhost dev and the desktop app
+// talk to 127.0.0.1 / localhost, so they are unaffected.
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function isLoopbackRequestHost(hostHeader: string | undefined): boolean {
+  return LOOPBACK_HOSTNAMES.has((hostHeader ?? '').replace(/:\d+$/, '').toLowerCase());
+}
+
 export interface StartServerOptions {
   port?: number;
   host?: string;
@@ -737,6 +899,15 @@ export interface StartServerOptions {
 
 export async function startServer(options: StartServerOptions = {}) {
   const app = express();
+
+  app.use('/api', (req, res, next) => {
+    if (isLoopbackRequestHost(req.headers.host)) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'This API only accepts requests addressed to localhost.' });
+  });
+
   app.use(express.json());
 
   app.get('/api/local-osu/auto-pull', async (_req, res) => {
@@ -762,7 +933,11 @@ export async function startServer(options: StartServerOptions = {}) {
       if (typeof realmPath !== 'string' || !Array.isArray(realmIds)) {
         return res.status(400).json({ error: 'realmPath and realmIds[] are required.' });
       }
-      const result = await markBeatmapSetsDeletedInRealm(realmPath, realmIds);
+      const write = await beginRealmWrite(realmPath);
+      if ('error' in write) {
+        return res.status(write.status).json({ updated: 0, error: write.error });
+      }
+      const result = await markBeatmapSetsDeletedInRealm(write.realmPath, realmIds);
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ updated: 0, error: err?.message || 'Failed to delete sets in client.realm.' });
@@ -775,10 +950,71 @@ export async function startServer(options: StartServerOptions = {}) {
       if (typeof realmPath !== 'string' || typeof realmId !== 'string' || !updates) {
         return res.status(400).json({ error: 'realmPath, realmId, and updates are required.' });
       }
-      const result = await updateBeatmapSetMetadataInRealm(realmPath, realmId, updates);
+      const write = await beginRealmWrite(realmPath);
+      if ('error' in write) {
+        return res.status(write.status).json({ updated: false, error: write.error });
+      }
+      const result = await updateBeatmapSetMetadataInRealm(write.realmPath, realmId, updates);
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ updated: false, error: err?.message || 'Failed to update metadata in client.realm.' });
+    }
+  });
+
+  app.get('/api/local-osu/realm/backups', async (req, res) => {
+    try {
+      const rawPath = typeof req.query.realmPath === 'string' ? req.query.realmPath : undefined;
+      const resolved = resolveWritableRealmPath(rawPath);
+      if ('error' in resolved) {
+        return res.status(400).json({ backups: [], error: resolved.error });
+      }
+      res.json({ backups: listRealmSnapshots(resolved.realmPath) });
+    } catch (err: any) {
+      res.status(500).json({ backups: [], error: err?.message || 'Could not read the backup folder.' });
+    }
+  });
+
+  app.post('/api/local-osu/realm/backup', async (req, res) => {
+    try {
+      const resolved = resolveWritableRealmPath(req.body?.realmPath);
+      if ('error' in resolved) {
+        return res.status(400).json({ error: resolved.error });
+      }
+      if (!fs.existsSync(resolved.realmPath)) {
+        return res.status(404).json({ error: 'client.realm not found, so there is nothing to back up.' });
+      }
+      const created = createRealmSnapshot(resolved.realmPath);
+      res.json({ created, backups: listRealmSnapshots(resolved.realmPath) });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Could not create a backup.' });
+    }
+  });
+
+  app.post('/api/local-osu/realm/restore', async (req, res) => {
+    try {
+      const { name } = req.body || {};
+      if (
+        typeof name !== 'string' ||
+        !name.startsWith(REALM_SNAPSHOT_PREFIX) ||
+        name.includes('/') ||
+        name.includes('\\')
+      ) {
+        return res.status(400).json({ error: 'That is not a LSM backup file.' });
+      }
+      // Same guard as every other write: osu! must be closed, and the current
+      // realm is snapshotted first, so a restore is itself reversible.
+      const write = await beginRealmWrite(req.body?.realmPath);
+      if ('error' in write) {
+        return res.status(write.status).json({ error: write.error });
+      }
+      const source = path.join(path.dirname(write.realmPath), name);
+      if (!fs.existsSync(source)) {
+        return res.status(404).json({ error: 'That backup file no longer exists.' });
+      }
+      fs.copyFileSync(source, write.realmPath);
+      res.json({ restored: name, backups: listRealmSnapshots(write.realmPath) });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Restore failed.' });
     }
   });
 
@@ -1072,24 +1308,6 @@ export async function startServer(options: StartServerOptions = {}) {
         };
       });
 
-      const ppProgression = uniqueTopPlays
-        .slice(0, 12)
-        .map((p) => Math.round(p.pp || 0));
-
-      const ACTUAL_SERVER_BEST_PLAYS = [
-        { beatmapId: 3928101, beatmapSetId: 1894020, title: 'Unbreakable Heart', artist: 'Three Days Grace', difficulty: 'Unbreakable', mods: 'DT', rank: 'S', stars: 5.68, score: 14820910, pp: 130, rawPp: 130, accuracy: 96.83, weightPercent: 100, hasDoubleTime: true, scoreTime: '11 days ago' },
-        { beatmapId: 4102933, beatmapSetId: 1978431, title: 'Gravity Falls Theme Song - 16 Bit Mix', artist: 'Cass2', difficulty: "A r m i N's Insane", mods: 'NM', rank: 'S', stars: 5.45, score: 12920110, pp: 109, rawPp: 115, accuracy: 98.77, weightPercent: 95, hasDoubleTime: false, scoreTime: '4 days ago' },
-        { beatmapId: 658126, beatmapSetId: 292300, title: 'Heat Waves', artist: 'Glass Animals', difficulty: 'Insane', mods: 'NM', rank: 'A', stars: 5.21, score: 11420980, pp: 99, rawPp: 109, accuracy: 98.05, weightPercent: 90, hasDoubleTime: false, scoreTime: '20 days ago' },
-        { beatmapId: 451202, beatmapSetId: 186910, title: "and I'm home", artist: 'Kitamura Eri & Nonaka Ai', difficulty: 'Mirai', mods: 'DT', rank: 'A', stars: 5.04, score: 10902110, pp: 94, rawPp: 109, accuracy: 95.90, weightPercent: 86, hasDoubleTime: true, scoreTime: '47 hours ago' },
-        { beatmapId: 1048290, beatmapSetId: 490661, title: 'Ai Dua Em Ve (Cukak Remix) (Agnes Tachyon Low Cortisol Edit) (Cut Ver.)', artist: 'Ti...', difficulty: 'High Cortisol', mods: 'DT', rank: 'A', stars: 4.88, score: 9804920, pp: 88, rawPp: 108, accuracy: 94.63, weightPercent: 81, hasDoubleTime: true, scoreTime: '6 days ago' },
-        { beatmapId: 2391021, beatmapSetId: 981230, title: 'Sunflower', artist: 'Post Malone, Swae Lee', difficulty: 'Insane', mods: 'NM', rank: 'A', stars: 4.75, score: 9204120, pp: 83, rawPp: 107, accuracy: 97.56, weightPercent: 77, hasDoubleTime: false, scoreTime: '9 days ago' },
-        { beatmapId: 3102941, beatmapSetId: 1402910, title: 'Cold Green Eyes ft. Roos Denayer', artist: 'Station Earth', difficulty: "apple's Insane", mods: 'NM', rank: 'S', stars: 4.62, score: 8920110, pp: 79, rawPp: 107, accuracy: 99.21, weightPercent: 74, hasDoubleTime: false, scoreTime: '4 hours ago' },
-        { beatmapId: 582103, beatmapSetId: 231049, title: "We'll Be Coming Back", artist: 'Calvin Harris feat. Example', difficulty: 'Insane', mods: 'DT', rank: 'A', stars: 4.51, score: 8402910, pp: 72, rawPp: 103, accuracy: 95.94, weightPercent: 70, hasDoubleTime: true, scoreTime: '4 days ago' },
-        { beatmapId: 781293, beatmapSetId: 341029, title: 'Blinding Lights', artist: 'The Weeknd', difficulty: 'Insane', mods: 'NM', rank: 'A', stars: 4.40, score: 7920110, pp: 65, rawPp: 98, accuracy: 97.63, weightPercent: 66, hasDoubleTime: false, scoreTime: '12 days ago' },
-        { beatmapId: 912039, beatmapSetId: 410293, title: 'Bubblegum Bitch (Nightcore & Cut Ver.)', artist: 'Marina and the Diamonds', difficulty: "AsuKo's Insane", mods: 'NM', rank: 'A', stars: 4.28, score: 7402910, pp: 60, rawPp: 96, accuracy: 97.64, weightPercent: 63, hasDoubleTime: false, scoreTime: '9 days ago' },
-        { beatmapId: 1203941, beatmapSetId: 520391, title: 'Dear You', artist: 'DJ Genericname', difficulty: 'Dear Rue', mods: 'NM', rank: 'A', stars: 4.15, score: 6920110, pp: 57, rawPp: 95, accuracy: 97.09, weightPercent: 60, hasDoubleTime: false, scoreTime: '42 hours ago' },
-      ];
-
       const finalTopPlays =
         officialStats.bestPlays && officialStats.bestPlays.length > 0
           ? officialStats.bestPlays
@@ -1122,7 +1340,6 @@ export async function startServer(options: StartServerOptions = {}) {
         levelProgress: cardData?.levelProgress ?? null,
         trackedPlayCount: outputTrackedCount,
         grades,
-        ppProgression: ACTUAL_SERVER_BEST_PLAYS.map((p) => p.pp),
         rankProgression: outputRankProgression,
         activityBuckets,
         topPlays: finalTopPlays,
@@ -1163,7 +1380,7 @@ export async function startServer(options: StartServerOptions = {}) {
     });
   }
 
-  const listenHost = options.host ?? '0.0.0.0';
+  const listenHost = options.host ?? '127.0.0.1';
   const listenPort = options.port ?? Number(process.env.PORT || PORT);
 
   return await new Promise<{

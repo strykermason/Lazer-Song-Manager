@@ -8,6 +8,52 @@ let mainWindow = null;
 let embeddedServer = null;
 let serverBaseUrl = process.env.ELECTRON_DEV_URL || '';
 
+// The preload API (including the update installer) is attached to every document
+// the window shows, so only the app's own origin may be loaded into it.
+function isTrustedAppUrl(targetUrl) {
+  if (typeof targetUrl !== 'string' || !serverBaseUrl) return false;
+  try {
+    return new URL(targetUrl).origin === new URL(serverBaseUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+// Release assets are always published as https://github.com/<owner>/<repo>/releases/download/…
+// (the download redirect is followed by fetch, not validated here), so only the
+// URL the renderer actually receives needs to be trusted.
+const ALLOWED_UPDATE_HOST = 'github.com';
+
+// Numeric segment comparison, so 1.1.10 is newer than 1.1.1 and an older release
+// is never offered as an update.
+function compareVersions(a, b) {
+  const toParts = (value) =>
+    String(value || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('.')
+      .map((part) => parseInt(part, 10) || 0);
+  const left = toParts(a);
+  const right = toParts(b);
+  const len = Math.max(left.length, right.length);
+  for (let i = 0; i < len; i += 1) {
+    const l = left[i] || 0;
+    const r = right[i] || 0;
+    if (l !== r) return l > r ? 1 : -1;
+  }
+  return 0;
+}
+
+function isAllowedUpdateUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === ALLOWED_UPDATE_HOST;
+  } catch {
+    return false;
+  }
+}
+
 function resolveDefaultOsuFolder() {
   const home = os.homedir();
   let baseDir = '';
@@ -151,6 +197,8 @@ function scanDirectoryForOsuFiles(rootDir) {
             artist: artist || 'Unknown Artist',
             creator: creator || undefined,
             starRating: stars,
+            // Heuristic from AR/OD, not real osu! difficulty data.
+            starRatingEstimated: true,
             tags,
             difficulties: 1,
             difficultyList: [{ name: difficulty, creator: creator || undefined, starRating: stars }],
@@ -260,6 +308,14 @@ function createWindow(url) {
       void shell.openExternal(targetUrl);
     }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (isTrustedAppUrl(targetUrl)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(targetUrl)) {
+      void shell.openExternal(targetUrl);
+    }
   });
 
   void mainWindow.loadURL(url);
@@ -407,7 +463,11 @@ ipcMain.handle('lsm:check-update', async () => {
     assets.find((a) => typeof a?.name === 'string' && /setup.*\.exe$/i.test(a.name)) ||
     assets.find((a) => typeof a?.name === 'string' && /\.exe$/i.test(a.name));
 
-  const updateAvailable = Boolean(latestVersion && latestVersion !== currentVersion && setupAsset?.browser_download_url);
+  const updateAvailable = Boolean(
+    latestVersion &&
+      setupAsset?.browser_download_url &&
+      compareVersions(latestVersion, currentVersion) > 0
+  );
   return {
     updateAvailable,
     currentVersion,
@@ -418,8 +478,14 @@ ipcMain.handle('lsm:check-update', async () => {
 });
 
 ipcMain.handle('lsm:install-update', async (_event, downloadUrl, fileName) => {
+  if (!isAllowedUpdateUrl(downloadUrl)) {
+    throw new Error('Refusing to install an update from an untrusted download URL.');
+  }
   const { spawn } = require('child_process');
   const safeName = path.basename(String(fileName || 'LazerSongManager-Setup.exe'));
+  if (!/\.exe$/i.test(safeName)) {
+    throw new Error('Refusing to install an unexpected file type.');
+  }
   const destPath = path.join(os.tmpdir(), safeName);
   const res = await fetch(downloadUrl, { headers: { 'User-Agent': 'LazerSongManager' } });
   if (!res.ok) throw new Error(`Download failed: ${res.status}`);
