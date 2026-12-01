@@ -791,20 +791,26 @@ function resolveWritableRealmPath(
 
 // --- Pre-write safety ---
 // osu!lazer keeps client.realm open while it runs, so writing then risks
-// corrupting the library. The process is the authority on whether it is open; a
-// lock file with no process is a leftover, and says so. Refuse unless it is
-// closed, and copy the realm to client.realm.bak before anything is modified.
+// corrupting the library. The running process is the authority on whether it is
+// open, so refuse while it is. A lock file with no process is an inert leftover
+// (Realm leaves it behind after a clean close, and this app's own reads create
+// it), so clear it instead of blocking every write until it is deleted by hand.
+// Copy the realm to client.realm.bak before anything is modified.
 async function prepareRealmWrite(realmPath: string): Promise<{ error: string } | null> {
   const proc = await detectRunningOsuProcess();
   if (proc.running) {
     return { error: 'osu!lazer is running. Close it before changing client.realm.' };
   }
 
-  if (fs.existsSync(`${realmPath}.lock`)) {
-    return {
-      error:
-        'client.realm.lock is stale: osu!lazer is not running, so nothing is holding it. Delete client.realm.lock (left behind when osu!lazer crashes or is force-closed) and try again.',
-    };
+  const lockPath = `${realmPath}.lock`;
+  if (fs.existsSync(lockPath)) {
+    try {
+      fs.unlinkSync(lockPath);
+    } catch (err: any) {
+      return {
+        error: `Could not clear the leftover client.realm.lock, so nothing was changed: ${err?.message || 'unknown error'}`,
+      };
+    }
   }
 
   try {
