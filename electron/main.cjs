@@ -493,7 +493,10 @@ ipcMain.handle('lsm:install-update', async (_event, downloadUrl, fileName) => {
   fs.writeFileSync(destPath, buf);
 
   const isSetup = /setup/i.test(safeName);
-  const args = isSetup ? ['/S'] : [];
+  // Silent NSIS installs skip the "run after finish" step unless the installer
+  // is told to force it, so without --force-run the app installs and never
+  // reopens. A portable .exe starts itself, so it needs no flag.
+  const args = isSetup ? ['/S', '--force-run'] : [];
   const child = spawn(destPath, args, { detached: true, stdio: 'ignore' });
   child.unref();
   app.quit();

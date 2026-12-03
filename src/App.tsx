@@ -52,7 +52,15 @@ import {
 } from './utils/osuScanner';
 
 type AppTab = 'library' | 'downloader' | 'profile' | 'status';
-type SortField = 'title' | 'artist' | 'stars' | 'played';
+type SortField =
+  | 'title'
+  | 'artist'
+  | 'stars'
+  | 'played'
+  | 'plays-day'
+  | 'plays-week'
+  | 'plays-year'
+  | 'plays-all';
 
 type SortDirection = 'asc' | 'desc';
 type PlayFilter = 'any' | 'played' | 'never';
@@ -181,6 +189,12 @@ export default function App() {
   const [isDragSelecting, setIsDragSelecting] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [updateCountdown, setUpdateCountdown] = useState<number | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<{
+    latestVersion: string;
+    currentVersion: string;
+    downloadUrl: string;
+    fileName: string;
+  } | null>(null);
   const [sourceInfo, setSourceInfo] = useState<ScanSourceInfo | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [brokenImageIds, setBrokenImageIds] = useState<Set<string>>(new Set());
@@ -224,6 +238,32 @@ export default function App() {
       return true;
     }
   }, [isElectronApp]);
+
+  // Ask GitHub once on launch; the header only advertises an update when there
+  // really is a newer release, instead of showing a permanent button.
+  useEffect(() => {
+    const lsm = window.lsmDesktop as any;
+    if (!lsm?.checkForUpdate) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const info = await lsm.checkForUpdate();
+        if (!cancelled && info?.updateAvailable) {
+          setAvailableUpdate({
+            latestVersion: info.latestVersion,
+            currentVersion: info.currentVersion,
+            downloadUrl: info.downloadUrl,
+            fileName: info.fileName,
+          });
+        }
+      } catch {
+        // Offline or GitHub unreachable: no badge is better than an error.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const genreCounts = useMemo(() => {
     const counts: Record<GenreCategory, number> = {
@@ -312,6 +352,15 @@ export default function App() {
       } else if (sortField === 'played') {
         // Never-played sets count as 0, so ascending puts them first.
         cmp = (a.lastPlayed ?? 0) - (b.lastPlayed ?? 0);
+      } else if (
+        sortField === 'plays-day' ||
+        sortField === 'plays-week' ||
+        sortField === 'plays-year' ||
+        sortField === 'plays-all'
+      ) {
+        const window = sortField.slice(6) as 'day' | 'week' | 'year' | 'all';
+        // Sets without local scores (folder scans, unplayed maps) count as 0.
+        cmp = (a.playCounts?.[window] ?? 0) - (b.playCounts?.[window] ?? 0);
       } else {
         cmp = a.starRating - b.starRating;
       }
@@ -1277,43 +1326,47 @@ export default function App() {
             <span className="hidden sm:inline">Lazer Song Manager</span>
             <span className="sm:hidden">LSM</span>
           </span>
-          <button
-            type="button"
-            onClick={async () => {
-              if (updateCountdown !== null) return;
-              try {
+          {availableUpdate && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (updateCountdown !== null) return;
                 const lsm = window.lsmDesktop as any;
-                if (lsm?.checkForUpdate) {
-                  setFeedbackMessage('Checking for updates...');
-                  const info = await lsm.checkForUpdate();
-                  if (!info.updateAvailable) {
-                    setFeedbackMessage(`You are already on the latest version (v${info.currentVersion}).`);
-                    return;
-                  }
+                if (!lsm?.installUpdate) return;
+                try {
                   setUpdateCountdown(5);
                   let remaining = 5;
                   const timer = window.setInterval(async () => {
                     remaining -= 1;
                     if (remaining <= 0) {
                       window.clearInterval(timer);
-                      await lsm.installUpdate(info.downloadUrl, info.fileName);
+                      try {
+                        await lsm.installUpdate(
+                          availableUpdate.downloadUrl,
+                          availableUpdate.fileName
+                        );
+                      } catch (err: any) {
+                        setUpdateCountdown(null);
+                        setFeedbackMessage(
+                          `Update failed: ${err?.message || 'Could not download the update.'}`
+                        );
+                      }
                     } else {
                       setUpdateCountdown(remaining);
                     }
                   }, 1000);
-                } else {
-                  window.open('https://github.com/strykermason/Lazer-Song-Manager/releases/latest', '_blank');
+                } catch (err: any) {
+                  setUpdateCountdown(null);
+                  setFeedbackMessage(`Update failed: ${err?.message || 'Could not start the update.'}`);
                 }
-              } catch (err: any) {
-                setFeedbackMessage(`Update check failed: ${err?.message || 'Could not reach GitHub.'}`);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--accent)]/35 text-[var(--accent-soft)] transition-colors shrink-0"
-            title="Check for updates on GitHub"
-          >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            Update
-          </button>
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--accent)]/35 text-[var(--accent-soft)] transition-colors shrink-0"
+              title={`Update available: v${availableUpdate.latestVersion} (you have v${availableUpdate.currentVersion})`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Update v{availableUpdate.latestVersion}
+            </button>
+          )}
           <ThemePicker />
         </div>
 
@@ -1870,6 +1923,15 @@ export default function App() {
                     )}
                   </div>
 
+                  <button
+                    type="button"
+                    onClick={handleSelectAllInView}
+                    disabled={filteredSongs.length === 0}
+                    className="px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-[var(--text-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {allInViewSelected ? 'Deselect Current View' : 'Select All in Current View'}
+                  </button>
+
                   <div className="flex items-center gap-1.5">
                     <select
                       aria-label="Filter by play history"
@@ -1901,13 +1963,22 @@ export default function App() {
                     <select
                       aria-label="Sort songs by"
                       value={sortField}
-                      onChange={(e) => setSortField(e.target.value as SortField)}
+                      onChange={(e) => {
+                        const next = e.target.value as SortField;
+                        setSortField(next);
+                        // A "most played" sort is useless ascending from zero.
+                        if (next.startsWith('plays-')) setSortDirection('desc');
+                      }}
                       className="px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-white/[0.1] text-sm text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
                     >
                       <option value="title">Sort by Title</option>
                       <option value="artist">Sort by Artist</option>
                       <option value="stars">Sort by Star Rating</option>
                       <option value="played">Sort by Last Played</option>
+                      <option value="plays-day">Most Played · Today</option>
+                      <option value="plays-week">Most Played · This Week</option>
+                      <option value="plays-year">Most Played · This Year</option>
+                      <option value="plays-all">Most Played · All Time</option>
                     </select>
 
                     <button
@@ -1925,15 +1996,6 @@ export default function App() {
 
                 {/* Mass Selection & Deletion Controls */}
                 <div className="flex items-center gap-2.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleSelectAllInView}
-                    disabled={filteredSongs.length === 0}
-                    className="px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-[var(--text-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                  >
-                    {allInViewSelected ? 'Deselect Current View' : 'Select All in Current View'}
-                  </button>
-
                   {selectedIds.size > 0 && (
                     <button
                       type="button"

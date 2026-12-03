@@ -1158,6 +1158,8 @@ export async function startServer(options: StartServerOptions = {}) {
         rank?: number;
         accuracy?: number;
         playcount?: number;
+        rankedScore?: number;
+        totalScore?: number;
         grades?: { ssh: number; ss: number; sh: number; s: number; a: number };
         rankHistory?: number[];
         bestPlays?: Array<{
@@ -1200,6 +1202,8 @@ export async function startServer(options: StartServerOptions = {}) {
               if (typeof stats.global_rank === 'number') officialStats.rank = stats.global_rank;
               if (typeof stats.hit_accuracy === 'number') officialStats.accuracy = Number(stats.hit_accuracy.toFixed(2));
               if (typeof stats.play_count === 'number') officialStats.playcount = stats.play_count;
+              if (typeof stats.ranked_score === 'number') officialStats.rankedScore = Math.round(stats.ranked_score);
+              if (typeof stats.total_score === 'number') officialStats.totalScore = Math.round(stats.total_score);
               if (stats.grade_counts && typeof stats.grade_counts === 'object') {
                 officialStats.grades = {
                   ssh: Number(stats.grade_counts.ssh || 0),
@@ -1341,6 +1345,8 @@ export async function startServer(options: StartServerOptions = {}) {
         pp: outputPp,
         accuracy: resolvedAccuracy,
         playCount: resolvedPlayCount,
+        rankedScore: officialStats.rankedScore ?? null,
+        totalScore: officialStats.totalScore ?? null,
         playTimeHours: cardData?.playTimeHours ?? null,
         level: cardData?.level ?? null,
         levelProgress: cardData?.levelProgress ?? null,

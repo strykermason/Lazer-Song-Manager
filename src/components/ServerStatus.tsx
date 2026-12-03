@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   RefreshCw,
   Server,
@@ -95,6 +97,9 @@ export default function ServerStatus() {
   const [autoRefreshSec] = useState<number>(4);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [embedRefreshKey, setEmbedRefreshKey] = useState(0);
+  // Collapsed by default: the official dashboard is a heavy 560px embed, so it
+  // only loads once the user asks for it.
+  const [showOfficialStatus, setShowOfficialStatus] = useState(false);
 
   const isCheckingRef = useRef(false);
 
@@ -311,28 +316,43 @@ export default function ServerStatus() {
 
       {/* Live Official osu!lazer Status Dashboard (status.ppy.sh) */}
       <section className="rounded-xl border border-white/[0.08] bg-[var(--surface)] overflow-hidden flex flex-col">
-        <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Users className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-            <div>
-              <h2 className="font-display text-sm font-semibold text-white">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setShowOfficialStatus((open) => !open)}
+            aria-expanded={showOfficialStatus}
+            aria-controls="official-osu-status-embed"
+            className="flex items-center gap-2.5 text-left min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            {showOfficialStatus ? (
+              <ChevronDown className="w-4 h-4 text-[var(--text-subtle)] shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-[var(--text-subtle)] shrink-0" aria-hidden="true" />
+            )}
+            <Users className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="block font-display text-sm font-semibold text-white">
                 Official osu! Status & Live lazer Player Count
-              </h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Live feed from osu!&apos;s official status dashboard (status.ppy.sh)
-              </p>
-            </div>
-          </div>
+              </span>
+              <span className="block text-xs text-[var(--text-muted)]">
+                {showOfficialStatus
+                  ? "Live feed from osu!'s official status dashboard (status.ppy.sh)"
+                  : 'Collapsed — expand to load the official status dashboard'}
+              </span>
+            </span>
+          </button>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setEmbedRefreshKey((k) => k + 1)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              Reload Feed
-            </button>
+            {showOfficialStatus && (
+              <button
+                type="button"
+                onClick={() => setEmbedRefreshKey((k) => k + 1)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--surface-3)] hover:bg-[var(--surface-3)] border border-white/[0.1] text-white whitespace-nowrap transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                Reload Feed
+              </button>
+            )}
 
             <a
               href="https://status.ppy.sh/"
@@ -346,15 +366,17 @@ export default function ServerStatus() {
           </div>
         </div>
 
-        <div className="bg-[#1D1C1F] w-full h-[560px]">
-          <iframe
-            key={embedRefreshKey}
-            src={OFFICIAL_STATUS_EMBED_URL}
-            title="Official osu! server status and lazer player count"
-            className="w-full h-full border-0"
-            loading="lazy"
-          />
-        </div>
+        {showOfficialStatus && (
+          <div id="official-osu-status-embed" className="bg-[#1D1C1F] w-full h-[560px] border-t border-white/[0.08]">
+            <iframe
+              key={embedRefreshKey}
+              src={OFFICIAL_STATUS_EMBED_URL}
+              title="Official osu! server status and lazer player count"
+              className="w-full h-full border-0"
+              loading="lazy"
+            />
+          </div>
+        )}
       </section>
 
       {/* Endpoint Latency Probes */}

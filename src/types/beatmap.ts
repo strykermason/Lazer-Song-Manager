@@ -24,6 +24,8 @@ export interface BeatmapSet {
   coverUrl?: string;
   /** Epoch ms of the newest play across the set, or null/absent when never played. */
   lastPlayed?: number | null;
+  /** Locally recorded play counts per window, from client.realm scores. */
+  playCounts?: { day: number; week: number; year: number; all: number };
   /** osu! BeatmapSetOnlineStatus: -3 none, -2 graveyard, -1 wip, 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved. */
   status?: number;
   /** Longest difficulty in ms, present only for sets read from client.realm. */

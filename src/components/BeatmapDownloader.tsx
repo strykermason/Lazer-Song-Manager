@@ -732,11 +732,16 @@ export default function BeatmapDownloader({
               aria-label="Search beatmap listing"
               className="w-full pl-9 pr-8 py-2.5 rounded-lg bg-[var(--surface-2)] border border-white/[0.1] text-sm text-white placeholder:text-[var(--text-subtle)] focus:outline-none focus:border-[var(--accent)]"
             />
-            {searchQuery && (
+            {(searchQuery || catalog !== INITIAL_CATALOG) && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear listing search"
+                onClick={() => {
+                  setSearchQuery('');
+                  setCatalog(INITIAL_CATALOG);
+                  setMirrorStatus(null);
+                }}
+                aria-label="Clear search and reset catalog"
+                title="Clear search and reset the catalog"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-subtle)] hover:text-white"
               >
                 <X className="w-3.5 h-3.5" />
@@ -754,18 +759,6 @@ export default function BeatmapDownloader({
             {isSearchingMirror ? 'Searching Mirror...' : 'Search Online Mirror'}
           </button>
 
-          {catalog !== INITIAL_CATALOG && (
-            <button
-              type="button"
-              onClick={() => {
-                setCatalog(INITIAL_CATALOG);
-                setMirrorStatus(null);
-              }}
-              className="px-3 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 text-[var(--text-muted)] hover:text-white hover:bg-white/[0.05]"
-            >
-              Reset Catalog
-            </button>
-          )}
         </div>
 
         {/* osu!lazer Filter Strips */}

@@ -57,6 +57,8 @@ interface LivePlayerProfile {
   pp: number | null;
   accuracy: number | null;
   playCount: number | null;
+  rankedScore: number | null;
+  totalScore: number | null;
   playTimeHours: number | null;
   level: number | null;
   levelProgress: number | null;
@@ -100,6 +102,61 @@ const MODES: { id: OsuMode; index: number; label: string }[] = [
 ];
 const QUICK_USERNAMES = ['peppy', 'mrekk', 'BTMC', 'chocomint'];
 
+const LOOKUP_WEEK_KEY = 'lsm_profile_lookups_week_v1';
+
+interface WeeklyLookupEntry {
+  name: string;
+  count: number;
+}
+
+interface WeeklyLookups {
+  week: string;
+  entries: Record<string, WeeklyLookupEntry>;
+}
+
+/** ISO week key (``2026-W49``) so the tallies reset every Monday. */
+function isoWeekKey(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+function readWeeklyLookups(): WeeklyLookups {
+  const week = isoWeekKey();
+  try {
+    const raw = window.localStorage.getItem(LOOKUP_WEEK_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<WeeklyLookups>;
+      if (parsed?.week === week && parsed.entries && typeof parsed.entries === 'object') {
+        return { week, entries: parsed.entries };
+      }
+    }
+  } catch {
+    // Ignore storage errors and start a fresh week.
+  }
+  return { week, entries: {} };
+}
+
+function recordWeeklyLookup(name: string): WeeklyLookups {
+  const current = readWeeklyLookups();
+  const trimmed = name.trim();
+  const key = trimmed.toLowerCase();
+  const entries = {
+    ...current.entries,
+    [key]: { name: trimmed, count: (current.entries[key]?.count ?? 0) + 1 },
+  };
+  const next: WeeklyLookups = { week: current.week, entries };
+  try {
+    window.localStorage.setItem(LOOKUP_WEEK_KEY, JSON.stringify(next));
+  } catch {
+    // Storage can be unavailable; the tally still works for this session.
+  }
+  return next;
+}
+
 const ACTUAL_BEST_PERFORMANCES: TopPlayEntry[] = [
   { beatmapId: 3928101, beatmapSetId: 1894020, title: 'Unbreakable Heart', artist: 'Three Days Grace', difficulty: 'Unbreakable', mods: 'DT', rank: 'S', stars: 5.68, score: 14820910, pp: 130, rawPp: 130, accuracy: 96.83, weightPercent: 100, hasDoubleTime: true, scoreTime: '11 days ago' },
   { beatmapId: 4102933, beatmapSetId: 1978431, title: 'Gravity Falls Theme Song- 16 Bit Mix', artist: 'Cass2', difficulty: "A r m i N's Insane", mods: 'NM', rank: 'S', stars: 5.45, score: 12920110, pp: 109, rawPp: 115, accuracy: 98.77, weightPercent: 95, hasDoubleTime: false, scoreTime: '4 days ago' },
@@ -125,6 +182,8 @@ const SAMPLE_PROFILE: LivePlayerProfile = {
   pp: 1320,
   accuracy: 97.45,
   playCount: 1420,
+  rankedScore: 12480100,
+  totalScore: 18920300,
   playTimeHours: 148,
   level: 68,
   levelProgress: 42,
@@ -186,6 +245,12 @@ export default function ProfileStats({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
+  const [weeklyLookups, setWeeklyLookups] = useState<WeeklyLookups>(readWeeklyLookups);
+
+  const topLookup = useMemo(() => {
+    const best = Object.values(weeklyLookups.entries).sort((a, b) => b.count - a.count)[0];
+    return best ?? null;
+  }, [weeklyLookups]);
 
   const saveDefaultAccount = useCallback((next: DefaultAccount | null) => {
     setDefaultAccount(next);
@@ -229,6 +294,7 @@ export default function ProfileStats({
 
       setProfile(playerProfile);
       setUsernameInput(data.username || trimmed);
+      setWeeklyLookups(recordWeeklyLookup(playerProfile.username));
     } catch {
       setErrorMessage('Unable to reach the profile lookup service. Check your connection and try again.');
     } finally {
@@ -473,6 +539,23 @@ export default function ProfileStats({
                 {name}
               </button>
             ))}
+
+            {topLookup && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUsernameInput(topLookup.name);
+                  lookupProfile(topLookup.name, activeMode);
+                }}
+                title={`Most looked up this week on this device — ${topLookup.count} ${
+                  topLookup.count === 1 ? 'lookup' : 'lookups'
+                }`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.05] border border-[var(--accent)]/40 text-[var(--accent-soft)] hover:bg-white/[0.12] hover:text-white transition-colors"
+              >
+                <Flame className="w-3 h-3" aria-hidden="true" />
+                Top this week: {topLookup.name} · {topLookup.count}
+              </button>
+            )}
           </div>
 
           {!profile && (
@@ -715,6 +798,25 @@ export default function ProfileStats({
                       ? `${profile.trackedPlayCount} tracked best plays`
                       : 'No tracked hiscores yet'}
                   </div>
+                </div>
+              </div>
+
+              {/* Ranked score stats */}
+              <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/[0.08]">
+                <div className="space-y-1">
+                  <span className="text-xs text-[var(--text-muted)]">Ranked Score</span>
+                  <div className="font-mono tabular-nums text-lg font-bold text-white">
+                    {profile.rankedScore != null ? profile.rankedScore.toLocaleString() : '—'}
+                  </div>
+                  <div className="text-xs text-[var(--text-muted)]">From ranked &amp; approved plays</div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-xs text-[var(--text-muted)]">Total Score</span>
+                  <div className="font-mono tabular-nums text-lg font-bold text-white">
+                    {profile.totalScore != null ? profile.totalScore.toLocaleString() : '—'}
+                  </div>
+                  <div className="text-xs text-[var(--text-muted)]">Includes loved maps and unranked plays</div>
                 </div>
               </div>
             </div>

@@ -9,6 +9,13 @@ export interface RealmDifficultyInfo {
   lengthMs?: number;
 }
 
+export interface RealmPlayCounts {
+  day: number;
+  week: number;
+  year: number;
+  all: number;
+}
+
 export interface RealmBeatmapSetInfo {
   id: string;
   realmId?: string;
@@ -24,6 +31,8 @@ export interface RealmBeatmapSetInfo {
   coverUrl?: string;
   /** Epoch ms of the newest LastPlayed across this set's difficulties, or null if never played. */
   lastPlayed?: number | null;
+  /** Locally stored score counts for this set, bucketed by how recent the play was. */
+  playCounts?: RealmPlayCounts;
   /** osu! BeatmapSetOnlineStatus: -3 none, -2 graveyard, -1 wip, 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved. */
   status?: number;
   /** Longest difficulty in ms, when lazer has computed it. */
@@ -61,6 +70,30 @@ export async function readRealmBeatmapSets(realmPath: string): Promise<{
     const detectedTables = realm.schema.map((s) => s.name);
     const beatmapSets = realm.objects<any>('BeatmapSet');
     const songs: RealmBeatmapSetInfo[] = [];
+
+    // Lazer stores local scores with their play dates, so day/week/year counts
+    // come from real play history rather than lifetime play counts.
+    const playCountsByRealmId = new Map<string, RealmPlayCounts>();
+    try {
+      const now = Date.now();
+      const dayMs = 86_400_000;
+      for (const score of realm.objects<any>('Score')) {
+        if (score.DeletePending) continue;
+        const setId = score.BeatmapInfo?.BeatmapSet?.ID;
+        const playedAt = score.Date ? new Date(score.Date).getTime() : NaN;
+        if (!setId || !Number.isFinite(playedAt)) continue;
+        const key = String(setId);
+        const counts = playCountsByRealmId.get(key) ?? { day: 0, week: 0, year: 0, all: 0 };
+        counts.all += 1;
+        const age = now - playedAt;
+        if (age <= dayMs) counts.day += 1;
+        if (age <= dayMs * 7) counts.week += 1;
+        if (age <= dayMs * 365) counts.year += 1;
+        playCountsByRealmId.set(key, counts);
+      }
+    } catch (err) {
+      console.warn('[realmDb] Could not read local scores for play counts:', err);
+    }
 
     for (const setObj of beatmapSets) {
       if (setObj.DeletePending) continue;
@@ -114,6 +147,7 @@ export async function readRealmBeatmapSets(realmPath: string): Promise<{
         genre: classifyGenreServer(tags),
         coverUrl: onlineId > 0 ? `https://assets.ppy.sh/beatmaps/${onlineId}/covers/card.jpg` : undefined,
         lastPlayed,
+        playCounts: realmId ? playCountsByRealmId.get(realmId) : undefined,
         status: typeof setObj.Status === 'number' ? setObj.Status : undefined,
         lengthMs: maxLengthMs > 0 ? maxLengthMs : undefined,
         bpm: primaryBpm,
